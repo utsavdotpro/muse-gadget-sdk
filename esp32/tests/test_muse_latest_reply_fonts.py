@@ -244,7 +244,7 @@ int main(void) {
     assert(objs[6].font == &lv_font_montserrat_20 && objs[6].x == 54);
     assert(objs[7].w == 120 && objs[7].h == 40 && objs[7].y == 386 && objs[7].x == 0);
     assert(objs[7].bg_color == 0x2e2552 && objs[7].radius == 20);
-    assert(objs[8].font == &lv_font_montserrat_18 && objs[8].text_color == 0xf2efff);
+    assert(objs[8].font == &lv_font_montserrat_20 && objs[8].text_color == 0xf2efff);
 
     /* Side-by-side layout when New reply is visible: no overlap, symmetric around x=0. */
     set_new_pill_visible(true);

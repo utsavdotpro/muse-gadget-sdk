@@ -336,7 +336,7 @@ void muse_latest_reply_build(lv_obj_t *tileview, muse_latest_reply_font_t font_f
     lv_obj_set_style_shadow_width(s_done, 0, 0);
     lv_obj_t *done_label = lv_label_create(s_done);
     lv_label_set_text(done_label, muse_lang_menu("Done"));
-    lv_obj_set_style_text_font(done_label, muse_lang_label_font(lv_label_get_text(done_label), &lv_font_montserrat_18), 0);
+    lv_obj_set_style_text_font(done_label, muse_lang_label_font(lv_label_get_text(done_label), muse_lang_montserrat(&lv_font_montserrat_20)), 0);
     muse_theme_set_style_text_color(done_label, lv_color_hex(0xf2efff), 0);
     lv_obj_align(done_label, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_event_cb(s_done, done_cb, LV_EVENT_CLICKED, NULL);

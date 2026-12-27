@@ -18,10 +18,35 @@ class ReplyPopTest(unittest.TestCase):
     def _build_and_run(self, c_src: str, sources=None, extra_flags=None):
         sources = sources or []
         extra_flags = extra_flags or []
+        shims = r"""
+#include <stddef.h>
+#include <string.h>
+
+/* Matches esp32/simulator/src/sim_platform.c for non-Apple hosts where
+ * simulator/compat/string.h remaps strlcpy/strlcat to muse_sim_*. */
+size_t muse_sim_strlcpy(char *dst, const char *src, size_t cap) {
+    size_t len = strlen(src);
+    if (cap) {
+        size_t n = len < cap ? len : cap - 1;
+        memcpy(dst, src, n);
+        dst[n] = '\0';
+    }
+    return len;
+}
+
+size_t muse_sim_strlcat(char *dst, const char *src, size_t cap) {
+    size_t used = 0;
+    while (used < cap && dst[used]) used++;
+    if (used == cap) return used + strlen(src);
+    return used + muse_sim_strlcpy(dst + used, src, cap - used);
+}
+"""
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
             harness = stage / "harness.c"
             harness.write_text(c_src)
+            shim_c = stage / "sim_str_shims.c"
+            shim_c.write_text(shims)
             exe = stage / "harness"
             cc = shlex.split(os.environ.get("CC", "cc"))
             cmd = cc + [
@@ -30,6 +55,7 @@ class ReplyPopTest(unittest.TestCase):
                 "-I", str(MUSE),
                 "-I", str(ROOT / "simulator" / "compat"),
                 str(harness),
+                str(shim_c),
             ] + [str(s) for s in sources] + ["-o", str(exe)]
             build = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
