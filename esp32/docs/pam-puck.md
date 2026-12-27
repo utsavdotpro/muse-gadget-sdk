@@ -20,6 +20,13 @@ showing the built-in character. A previously saved Built-in selection is
 preserved and can still be changed in Settings. Pairing, Wi-Fi and other
 settings remain in NVS.
 
+Voice notes can record up to 30 seconds, including pre-roll. The avatar worker
+yields without blocking microphone capture; its clips resume afterward.
+The PCM buffer grows only with 512 KiB of PSRAM left free. Under memory
+pressure a note may stop at 15 seconds, or fail with a memory message if no
+larger buffer can be allocated. A buffered note is retained for retry when it
+cannot be sent.
+
 ## Build
 
 Use ESP-IDF **v6.0.3**, and keep any SDK token in its private fragment, not

@@ -33,6 +33,9 @@
 
 #include "mg_loud1s.h"   /* the loudest 1 s window in the "recorded" line (header-only) */
 #include "muse_adpcm.h"
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+#include "muse_avatar_motion.h"
+#endif
 #include "muse_audio.h"
 #include "muse_mic_ring.h"
 #include "muse_board.h"
@@ -270,7 +273,11 @@ const char *muse_voice_where(uint32_t *ms)
     return at;
 }
 
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+#define MAX_SECS 30
+#else
 #define MAX_SECS 15
+#endif
 #define TAIL_FRAMES (MUSE_AUDIO_RATE * 12 / 100)   /* capture lag + poll interval, stops before the release click */
 /* A press's capture for a musegadgets client
  * goes on ~200 ms after the release (button_up), then its last frame, then
@@ -671,6 +678,52 @@ static volatile size_t s_seed_frames;
  */
 static int16_t *s_rec;   /* MAX_FRAMES */
 static size_t s_rec_n, s_sent;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+#define REC_INITIAL_FRAMES (MUSE_AUDIO_RATE * 2)
+#define REC_FALLBACK_FRAMES (MUSE_AUDIO_RATE * 15)
+#define REC_PSRAM_RESERVE (512 * 1024)
+static size_t s_rec_capacity;
+static int16_t *s_growing_rec;
+static size_t s_growing_capacity, s_copied_frames;
+
+static bool grow_rec(size_t frames)
+{
+    if (!s_rec || frames <= s_rec_capacity) return false;
+    if (!s_growing_rec) {
+        size_t bytes = frames * sizeof(*s_rec);
+        if (muse_avatar_motion_playing()) return false;
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < bytes + REC_PSRAM_RESERVE ||
+            heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes) {
+            muse_avatar_motion_drop_frame();
+        }
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < bytes + REC_PSRAM_RESERVE ||
+            heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes) return false;
+        int64_t started = esp_timer_get_time();
+        s_growing_rec = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_growing_rec) return false;
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < REC_PSRAM_RESERVE) {
+            free(s_growing_rec);
+            s_growing_rec = NULL;
+            return false;
+        }
+        s_growing_capacity = frames;
+        s_copied_frames = 0;
+        ESP_LOGI(TAG, "note buffer: allocated %u frames in %lld us, free PSRAM %u",
+                 (unsigned)frames, (long long)(esp_timer_get_time() - started),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    }
+    size_t count = s_rec_n - s_copied_frames;
+    if (count > 2048) count = 2048;
+    memcpy(s_growing_rec + s_copied_frames, s_rec + s_copied_frames, count * sizeof(*s_rec));
+    s_copied_frames += count;
+    if (s_copied_frames != s_rec_n) return false;
+    free(s_rec);
+    s_rec = s_growing_rec;
+    s_growing_rec = NULL;
+    s_rec_capacity = s_growing_capacity;
+    return true;
+}
+#endif
 static bool s_live = true;
 static bool s_fail_caption;   /* the idle caption is a failed turn's */
 static bool s_fail_away;      /* and Muse has been out of reach since */
@@ -1305,8 +1358,24 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
     bool released = false;
     size_t at_release = 0;
     size_t stop_at = MAX_FRAMES;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    stop_at = s_rec ? s_rec_capacity : REC_FALLBACK_FRAMES;
+    int64_t next_grow = 0;
+#endif
     uint32_t note = note_now();   /* a toggled note: muse_voice_note_stop() stops this one */
     while (n + MUSE_AUDIO_CHUNK <= stop_at && !hands_free_off()) {
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        if (s_rec && !released && s_rec_capacity < MAX_FRAMES &&
+            (s_growing_rec || esp_timer_get_time() >= next_grow ||
+             (s_rec_capacity == REC_INITIAL_FRAMES && n >= MUSE_AUDIO_RATE))) {
+            (void)grow_rec(MAX_FRAMES);
+            next_grow = esp_timer_get_time() + 200000;
+            if (!s_growing_rec && s_rec_capacity == REC_INITIAL_FRAMES && n >= MUSE_AUDIO_RATE) {
+                (void)grow_rec(REC_FALLBACK_FRAMES);
+            }
+            stop_at = s_rec_capacity;
+        }
+#endif
         if (muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK) != ESP_OK) {
             s_capture_failed = !released;
             break;
@@ -1370,7 +1439,7 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
         if (!released && (got_event(NOTE_TOGGLE && !seeded ? MUSE_PTT_DOWN : MUSE_PTT_UP) || stop_asked)) {
             released = true;
             at_release = n;
-            stop_at = stop_asked ? n : (n + TAIL_FRAMES < MAX_FRAMES ? n + TAIL_FRAMES : MAX_FRAMES);
+            stop_at = stop_asked ? n : (n + TAIL_FRAMES < stop_at ? n + TAIL_FRAMES : stop_at);
         }
     }
     if (hands_free_off()) {
@@ -1386,6 +1455,22 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
         *held = 0;
         return false;
     }
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    if (!released && s_rec && s_rec_capacity < MAX_FRAMES && n + MUSE_AUDIO_CHUNK > stop_at) {
+        ESP_LOGW(TAG, "note stopped at %.1fs: PSRAM buffer could not grow", (double)n / MUSE_AUDIO_RATE);
+        if (s_rec_capacity < REC_FALLBACK_FRAMES) {
+            if (s_live) muse_chat_turn_cancel();
+            s_live = false;
+            free(s_rec);
+            s_rec = NULL;
+            muse_mic_ring_set(false);
+            muse_state_set_level(0);
+            strlcpy(why, "Not enough memory to record", cap);
+            *held = MIN_HELD_FRAMES;
+            return false;
+        }
+    }
+#endif
     take_pre(&st, s_pre_fill);   /* a low-memory board's pre-roll not yet sent (a read failed) */
     muse_mic_ring_set(false);
     muse_state_set_level(0);
@@ -2320,7 +2405,12 @@ static bool can_record(void)
         s_next_send_us = 0;   /* the saved ones go first, right after */
     }
     s_rec_owner = atomic_load(&s_notes_owner);   /* the owner this recording is for */
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    s_rec_capacity = REC_INITIAL_FRAMES;
+    s_rec = heap_caps_malloc(s_rec_capacity * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
     s_rec = heap_caps_malloc(MAX_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
     if (!s_rec) {
         ESP_LOGE(TAG, "no memory to keep a note");
     }
@@ -3950,7 +4040,16 @@ static void voice_task(void *arg)
         AT("talk turn (Wi-Fi)");
         /* A toggled note's opening is in the ring already (a reply's tail skipped). */
         muse_wakeword_set_ptt_turn(!synthetic);   /* a real turn pauses the runner */
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        bool note_yielded = s_rec != NULL;
+        if (note_yielded) muse_avatar_motion_yield_start();
+#endif
         bool ok = record(synthetic, pending_down && !toggle, &held, why, sizeof(why));
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        free(s_growing_rec);
+        s_growing_rec = NULL;
+        if (note_yielded) muse_avatar_motion_yield(false);
+#endif
         muse_wakeword_set_ptt_turn(false);
         note_toggled(false);
         pending_down = false;

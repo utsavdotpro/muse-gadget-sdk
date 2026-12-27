@@ -103,6 +103,78 @@ class PcmStreamBufferTest(unittest.TestCase):
         at = source.index(start)
         return source[at:source.index("\n}\n", at) + 3]
 
+    def test_buffer_growth_preserves_audio_and_reserve(self) -> None:
+        src = (ROOT / "components/muse/muse_voice.c").read_text()
+        grow = self.function(src, "static bool grow_rec(")
+        self.run_harness(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_8BIT 2
+#define REC_PSRAM_RESERVE (512 * 1024)
+#define ESP_LOGI(...) ((void)started)
+static int16_t *s_rec;
+static size_t s_rec_n, s_rec_capacity;
+static int16_t *s_growing_rec;
+static size_t s_growing_capacity, s_copied_frames;
+static size_t available, largest;
+static size_t free_after_alloc = SIZE_MAX;
+static bool playing, fail_alloc;
+static unsigned drops, calls;
+static bool muse_avatar_motion_playing(void) { return playing; }
+static bool muse_avatar_motion_drop_frame(void) { drops++; return true; }
+static size_t heap_caps_get_free_size(int caps) { (void)caps; return available; }
+static size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return largest; }
+static int64_t esp_timer_get_time(void) { return 1; }
+static void *heap_caps_malloc(size_t n, int caps) {
+    (void)caps; calls++;
+    if (fail_alloc) return NULL;
+    if (free_after_alloc != SIZE_MAX) available = free_after_alloc;
+    return malloc(n);
+}
+""" + grow + r"""
+int main(void) {
+    s_rec_capacity = 32000;
+    s_rec_n = 16000;
+    s_rec = malloc(s_rec_capacity * sizeof(*s_rec));
+    assert(s_rec);
+    for (size_t i = 0; i < s_rec_n; i++) s_rec[i] = (int16_t)i;
+    available = 960000 + REC_PSRAM_RESERVE;
+    largest = 960000;
+    playing = true;
+    assert(!grow_rec(480000) && !calls && !drops);
+    playing = false;
+    available--;
+    assert(!grow_rec(480000) && !calls && drops == 1);
+    available++;
+    largest--;
+    assert(!grow_rec(480000) && !calls && drops == 2);
+    largest++;
+    fail_alloc = true;
+    assert(!grow_rec(480000) && calls == 1 && s_rec_capacity == 32000);
+    fail_alloc = false;
+    free_after_alloc = REC_PSRAM_RESERVE - 1;
+    assert(!grow_rec(480000) && calls == 2 && !s_growing_rec);
+    free_after_alloc = SIZE_MAX;
+    available = 960000 + REC_PSRAM_RESERVE;
+    assert(!grow_rec(480000) && calls == 3 && s_growing_rec);
+    while (s_growing_rec) {
+        size_t end = s_rec_n + 320;
+        assert(end < s_rec_capacity);
+        while (s_rec_n < end) { s_rec[s_rec_n] = (int16_t)s_rec_n; s_rec_n++; }
+        grow_rec(480000);
+    }
+    assert(s_rec_capacity == 480000);
+    for (size_t i = 0; i < s_rec_n; i++) assert(s_rec[i] == (int16_t)i);
+    assert(!grow_rec(480000) && calls == 3);
+    free(s_rec);
+    return 0;
+}
+""")
+
     def test_voice_note_backlog_keeps_every_sample(self) -> None:
         # A held note fed in with feed_live()'s "what there's room for", faster
         # than the session takes it: the backlog fills, and a send that stopped
