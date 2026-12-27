@@ -316,7 +316,7 @@ class PublishPamPuckTest(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
                 if cmd[:2] == ["git", "rev-parse"]:
                     return subprocess.CompletedProcess(cmd, 0, stdout="a" * 40 + "\n", stderr="")
-                if cmd[:3] == ["git", "ls-remote"]:
+                if cmd[:2] == ["git", "ls-remote"]:
                     return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
                 if cmd[:3] == ["gh", "release", "view"] and "--json" not in cmd:
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
@@ -334,6 +334,7 @@ class PublishPamPuckTest(unittest.TestCase):
 
             with (
                 mock.patch.object(pub, "run_cmd", side_effect=fake_pub_verify_fail),
+                mock.patch.object(pub, "run_build"),
                 mock.patch.object(pub, "run_host_tests"),
             ):
                 with self.assertRaises(pub.PublishError):
@@ -343,6 +344,59 @@ class PublishPamPuckTest(unittest.TestCase):
                         "--out-dir", str(out_dir),
                     ])
             self.assertFalse(any(c[:3] == ["gh", "release", "delete"] for c in calls))
+
+            # Full --publish happy path deletes older releases ONLY after verify succeeds.
+            order: list[str] = []
+
+            def fake_pub_ok(cmd, **_kw):
+                if cmd[:2] == ["git", "status"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:2] == ["git", "fetch"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:2] == ["git", "rev-parse"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="a" * 40 + "\n", stderr="")
+                if cmd[:2] == ["git", "ls-remote"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:3] == ["gh", "release", "view"] and "--json" not in cmd:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+                if cmd[:3] == ["gh", "release", "list"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout=json.dumps([{"tagName": "pam-puck-1.0.0-gold"}]), stderr=""
+                    )
+                if cmd[:3] == ["gh", "release", "create"]:
+                    order.append("create")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:3] == ["gh", "release", "view"] and "--json" in cmd:
+                    order.append("verify")
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout=json.dumps({
+                            "tagName": "pam-puck-1.0.1-gnew1234",
+                            "assets": [
+                                {"name": "pam-puck-1.0.1-gnew1234.bin", "size": len(raw)},
+                                {"name": "pam-puck-manifest.json", "size": 300},
+                            ],
+                        }),
+                        stderr="",
+                    )
+                if cmd[:3] == ["gh", "release", "delete"]:
+                    order.append(f"delete:{cmd[3]}")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            with (
+                mock.patch.object(pub, "run_cmd", side_effect=fake_pub_ok),
+                mock.patch.object(pub, "run_build"),
+                mock.patch.object(pub, "run_host_tests"),
+            ):
+                rc = pub.main([
+                    "--publish",
+                    "--build-dir", str(build_dir),
+                    "--out-dir", str(out_dir),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(order, ["create", "verify", "delete:pam-puck-1.0.0-gold"])
 
 
 if __name__ == "__main__":
