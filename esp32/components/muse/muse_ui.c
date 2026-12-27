@@ -5296,12 +5296,6 @@ static void frame_tick_body(void)
     muse_avatar_motion_tick(&pose);
 #endif
     const muse_avatar_image_t *personal = display_personal_avatar();
-#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-    if (!personal && muse_avatar_source() == MUSE_AVATAR_PERSONAL)
-        lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
-#endif
     if (personal) {
 #if CONFIG_MUSE_AVATAR_ANIMATIONS
         /* End the procedural speaking state when personal idle resumes, so
@@ -5343,6 +5337,9 @@ static void frame_tick_body(void)
         s_cells_valid = false;
         lv_obj_invalidate(s_canvas);
     }
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    face_bg_visibility();
+#endif
 #endif
 #if CONFIG_MUSE_PIXEL_AVATAR
     }

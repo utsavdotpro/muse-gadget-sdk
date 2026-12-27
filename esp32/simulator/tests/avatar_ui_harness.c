@@ -60,6 +60,10 @@ int main(void) {
     muse_dec_close(NULL,&missing);
     image_available=true;frame_tick(NULL);
     assert(s_avatar_visible && !lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    s_face_bg_buf=pixels;face_bg_visibility();frame_tick(NULL);
+    assert(lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    s_face_bg_buf=NULL;face_bg_visibility();frame_tick(NULL);
+    assert(!lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
     muse_avatar_select(MUSE_AVATAR_BUILTIN);
 #endif
     frame_tick(NULL); assert(!s_avatar_visible && !refs);
