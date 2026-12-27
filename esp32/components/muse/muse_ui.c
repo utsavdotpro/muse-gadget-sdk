@@ -106,6 +106,7 @@ extern uint16_t muse_pixel_cell_rgb565(int x, int y) __attribute__((weak));
 #endif
 #endif
 #include "muse_settings.h"
+#include "muse_settings_honeycomb.h"
 #include "muse_settings_ui.h"
 #include "muse_vol_show.h"
 #include "muse_ring_clip.h"
@@ -204,6 +205,7 @@ static int s_dy;            /* full layout: offset from a 466 px tall screen */
 static lv_indev_t *s_indev;
 static lv_obj_t *s_tv;
 static bool s_swipe_enabled = true;
+static bool s_edge_swipe_armed;   /* left-edge press on honeycomb Settings home */
 static bool s_touch_talk_down;
 static volatile bool s_volume_swiping;   /* input task: suppress screen-hold PTT */
 static muse_volume_swipe_t s_volume_swipe;
@@ -216,6 +218,7 @@ static bool s_note_listening;   /* a toggled note is recording: keep its face up
  * read from any task (single word, benign if briefly stale). */
 static volatile bool s_face_active = true;
 static lv_obj_t *s_face;
+static lv_obj_t *s_settings;
 
 static void update_tileview_swipe(void)
 {
@@ -232,9 +235,16 @@ static void update_tileview_swipe(void)
 static void tile_changed_cb(lv_event_t *e)
 {
     lv_obj_t *tv = lv_event_get_target(e);
-    s_face_active = (lv_tileview_get_tile_active(tv) == s_face);
+    lv_obj_t *active = lv_tileview_get_tile_active(tv);
+    s_face_active = (active == s_face);
+    if (active == s_settings && !muse_settings_ui_in_subpage() && muse_settings_ui_edge_swipe_only()) {
+        s_edge_swipe_armed = false;
+        s_swipe_enabled = false;
+        update_tileview_swipe();
+        muse_settings_ui_set_canvas_scroll(true);
+    }
 #if CONFIG_MUSE_LATEST_REPLY
-    muse_latest_reply_set_visible(lv_tileview_get_tile_active(tv) == muse_latest_reply_tile());
+    muse_latest_reply_set_visible(active == muse_latest_reply_tile());
 #endif
 }
 
@@ -269,7 +279,6 @@ bool muse_ui_volume_swiping(void)
 {
     return s_volume_swiping;
 }
-static lv_obj_t *s_settings;
 static lv_obj_t *s_status;     /* the Status page, one swipe right of the home */
 #if CONFIG_MUSE_PAM_WORK_STATUS
 static lv_obj_t *s_work_status;
@@ -3660,6 +3669,12 @@ static void drop_held_touch(void)
     }
     if (any) {
         s_swipe.down = false;
+        if (s_edge_swipe_armed) {
+            s_edge_swipe_armed = false;
+            s_swipe_enabled = false;
+            update_tileview_swipe();
+            muse_settings_ui_set_canvas_scroll(true);
+        }
         muse_home_touch_lost();
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
         muse_call_touch_lost();
@@ -3705,6 +3720,23 @@ static void swipe_down(lv_indev_t *indev)
     s_swiping = false;
     s_swipe_told = false;
     s_swipe_seq = touch_real() ? muse_input_touch_press_seq() : muse_input_touch_now();
+    /* On the honeycomb Settings home, only a touch starting in the left-edge
+     * zone arms the tileview so it can swipe back to the adjacent screen. */
+    bool on_hc = s_tv && lv_tileview_get_tile_active(s_tv) == s_settings
+                 && !muse_settings_ui_in_subpage() && muse_settings_ui_edge_swipe_only();
+    if (on_hc) {
+        bool call = false;
+#if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
+        call = muse_call_active();
+#endif
+        s_edge_swipe_armed = muse_hc_is_edge_touch(p.x, s_h);
+        s_swipe_enabled = s_edge_swipe_armed && !muse_home_holding() && !call && !muse_passcode_ui_locked_face();
+        update_tileview_swipe();
+        muse_settings_ui_set_canvas_scroll(!s_edge_swipe_armed);
+    } else if (s_edge_swipe_armed) {
+        s_edge_swipe_armed = false;
+        muse_settings_ui_set_canvas_scroll(true);
+    }
 }
 
 /* The touch lifts (its indev's RELEASED; a press ended as lost never gets here): the lift's own point, then up. The
@@ -3715,6 +3747,12 @@ static void swipe_lift(void)
     bool swiped = muse_ui_touch_swiped();
     s_swipe.down = false;
     s_swiping = false;
+    if (s_edge_swipe_armed) {
+        s_edge_swipe_armed = false;
+        s_swipe_enabled = false;
+        update_tileview_swipe();
+        muse_settings_ui_set_canvas_scroll(true);
+    }
     bool dismissed = false;
     if (swiped && muse_link_state() == MUSE_LINK_CONFIRM && muse_link_confirm_dismiss_touch(s_swipe_seq, &dismissed)
         && dismissed) {
@@ -4335,7 +4373,8 @@ static void update_chrome(float now)
         /* A sub-page goes back with its own swipe; a hold that's talking
          * keeps the face still until release. */
         bool locked = muse_passcode_ui_locked_face();   /* locked: no Status, Settings or menus */
-        s_swipe_enabled = (!page || !subpage) && !muse_home_holding() && !call && !locked;
+        bool edge_only = page && !subpage && muse_settings_ui_edge_swipe_only();
+        s_swipe_enabled = (!page || !subpage) && (!edge_only || s_edge_swipe_armed) && !muse_home_holding() && !call && !locked;
         update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
         bool work_page = false;
 #if CONFIG_MUSE_PAM_WORK_STATUS

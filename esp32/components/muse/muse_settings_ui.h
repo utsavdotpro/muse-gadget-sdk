@@ -34,6 +34,11 @@ void muse_settings_ui_tick(bool visible);
 
 /* True when a sub-page is open (the tileview must not steal horizontal swipes). */
 bool muse_settings_ui_in_subpage(void);
+/* True when Settings home is showing the 2D-pannable honeycomb (only a
+ * left-edge swipe-right may switch back to the adjacent screen). */
+bool muse_settings_ui_edge_swipe_only(void);
+/* Temporarily enable/disable honeycomb canvas scrolling during an edge swipe. */
+void muse_settings_ui_set_canvas_scroll(bool enabled);
 /* Back to the menu's first page (the menu's 30 s idle close). */
 void muse_settings_ui_go_home(void);
 /* Opens a page by name ("sound", "display", "talk", "about"...): bench and renderer. */
