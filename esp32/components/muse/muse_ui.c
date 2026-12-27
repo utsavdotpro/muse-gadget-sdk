@@ -739,16 +739,45 @@ static lv_obj_t *s_state_lbl;
 static lv_obj_t *s_name_lbl;    /* this gadget's own name, to tell it from the next one */
 static lv_obj_t *s_power_lbl;
 #if CONFIG_MUSE_PAM_HOME_CLOCK
-#define PAM_HOME_STATUS_Y 17
-#define PAM_HOME_CLOCK_Y 33
-#define PAM_HOME_STATE_Y_CLOCK 58
-#define PAM_HOME_STATE_Y_SOLO 44
-#define PAM_HOME_STATE_Y_PAIR 39
+/* Mock v10 side stacks around the untouched 384 px bottom-anchored avatar. */
+#define PAM_HOME_STATUS_Y 19
+#define PAM_HOME_STATE_Y_READY 42
+#define PAM_HOME_STATE_Y_PAIR 38
 #define PAM_HOME_NAME_Y 60
-#define PAM_HOME_CLOCK_DATE_COLOR 0xb9b2ca
-static lv_obj_t *s_clock_row;
-static lv_obj_t *s_clock_date;
-static lv_obj_t *s_clock_time;
+
+#define PAM_CLOCK_LEFT_X 74
+#define PAM_CLOCK_RIGHT_X 392
+#define PAM_CLOCK_DATE_W_Y 242
+#define PAM_CLOCK_DATE_D_Y 286
+#define PAM_CLOCK_DATE_M_Y 330
+#define PAM_CLOCK_TIME_H_Y 190
+#define PAM_CLOCK_TIME_M_Y 234
+#define PAM_CLOCK_TIME_P_Y 278
+#define PAM_CLOCK_DIGIT_W 26
+
+#define PAM_CLOCK_HOUR_COLOR 0xf5f4fa
+#define PAM_CLOCK_ACCENT_COLOR 0xa78bfa
+#define PAM_CLOCK_LABEL_COLOR 0x968faf
+
+typedef struct {
+    char weekday[8];
+    char day[4];
+    char month[8];
+    char hour[4];
+    char minute[4];
+    char ampm[4];
+    int minute_key;
+} pam_home_clock_t;
+
+static lv_obj_t *s_clock_wd;
+static lv_obj_t *s_clock_day_box;
+static lv_obj_t *s_clock_day_d[2];
+static lv_obj_t *s_clock_mo;
+static lv_obj_t *s_clock_hr_box;
+static lv_obj_t *s_clock_hr_d[2];
+static lv_obj_t *s_clock_min_box;
+static lv_obj_t *s_clock_min_d[2];
+static lv_obj_t *s_clock_ampm;
 static bool s_home_clock_paired;
 static int s_home_clock_minute = -2;
 static int s_home_clock_state_y = -1;
@@ -1894,63 +1923,119 @@ static void update_control_hints(muse_mode_t mode);
 
 /* Switches to answer layout `which`, or back to the usual one for -1. */
 #if CONFIG_MUSE_PAM_HOME_CLOCK
-static bool home_clock_format(bool synced, const struct tm *tm, char *date_out, size_t date_cap,
-                              char *time_out, size_t time_cap, int *minute_key)
+static bool home_clock_format(bool synced, const struct tm *tm, pam_home_clock_t *out)
 {
-    if (date_cap) date_out[0] = '\0';
-    if (time_cap) time_out[0] = '\0';
-    if (minute_key) *minute_key = -1;
-    if (!synced || !tm || !date_cap || !time_cap) {
+    memset(out, 0, sizeof(*out));
+    out->minute_key = -1;
+    if (!synced || !tm || tm->tm_mday < 1 || tm->tm_mday > 31) {
         return false;
     }
-    if (!strftime(date_out, date_cap, "%a %e %b", tm)) {
-        date_out[0] = '\0';
+    if (!strftime(out->weekday, sizeof(out->weekday), "%a", tm) ||
+        !strftime(out->month, sizeof(out->month), "%b", tm) ||
+        !strftime(out->minute, sizeof(out->minute), "%M", tm)) {
+        memset(out, 0, sizeof(*out));
+        out->minute_key = -1;
         return false;
     }
-    /* "%e" pads single-digit days with a space: "Sun  8 Oct" -> "Sun 8 Oct". */
-    char *dbl = strstr(date_out, "  ");
-    if (dbl) memmove(dbl, dbl + 1, strlen(dbl));
-    if (!strftime(time_out, time_cap, "%H:%M", tm)) {
-        date_out[0] = '\0';
-        time_out[0] = '\0';
-        return false;
-    }
-    if (minute_key) {
-        *minute_key = tm->tm_year * 535680 + tm->tm_yday * 1440 + tm->tm_hour * 60 + tm->tm_min;
-    }
+    snprintf(out->day, sizeof(out->day), "%02d", tm->tm_mday);
+    int h12 = tm->tm_hour % 12;
+    if (h12 == 0) h12 = 12;
+    snprintf(out->hour, sizeof(out->hour), "%02d", h12);
+    strlcpy(out->ampm, tm->tm_hour >= 12 ? "PM" : "AM", sizeof(out->ampm));
+    out->minute_key = tm->tm_year * 535680 + tm->tm_yday * 1440 + tm->tm_hour * 60 + tm->tm_min;
     return true;
+}
+
+static void set_digit_pair(lv_obj_t *cells[2], const char digits[4])
+{
+    char ch[2] = { '\0', '\0' };
+    for (int i = 0; i < 2; i++) {
+        ch[0] = digits[i];
+        if (strcmp(lv_label_get_text(cells[i]), ch) != 0) {
+            lv_label_set_text(cells[i], ch);
+        }
+    }
+}
+
+static void set_side_clock_hidden(bool hidden)
+{
+    lv_obj_t *const objs[] = {
+        s_clock_wd, s_clock_day_box, s_clock_mo,
+        s_clock_hr_box, s_clock_min_box, s_clock_ampm,
+    };
+    for (size_t i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
+        if (objs[i]) {
+            lv_obj_set_flag(objs[i], LV_OBJ_FLAG_HIDDEN, hidden);
+        }
+    }
 }
 
 static void update_home_clock(bool paired, bool force)
 {
-    if (!s_clock_row || !s_state_lbl) {
+    if (!s_clock_hr_box || !s_state_lbl) {
         return;
     }
     s_home_clock_paired = paired;
     struct tm tm;
-    char date_buf[24], time_buf[8];
-    int minute_key = -1;
-    bool synced = home_clock_format(muse_clock_local(&tm), &tm, date_buf, sizeof(date_buf),
-                                    time_buf, sizeof(time_buf), &minute_key);
+    pam_home_clock_t fmt;
+    bool synced = home_clock_format(muse_clock_local(&tm), &tm, &fmt);
     bool show = synced && paired && s_answer != ANSWER_READ;
-    if (force || show != s_home_clock_shown || (show && minute_key != s_home_clock_minute)) {
-        lv_obj_set_flag(s_clock_row, LV_OBJ_FLAG_HIDDEN, !show);
+    if (force || show != s_home_clock_shown || (show && fmt.minute_key != s_home_clock_minute)) {
+        set_side_clock_hidden(!show);
         if (show) {
-            if (strcmp(lv_label_get_text(s_clock_date), date_buf) != 0) {
-                lv_label_set_text(s_clock_date, date_buf);
+            if (strcmp(lv_label_get_text(s_clock_wd), fmt.weekday) != 0) {
+                lv_label_set_text(s_clock_wd, fmt.weekday);
             }
-            if (strcmp(lv_label_get_text(s_clock_time), time_buf) != 0) {
-                lv_label_set_text(s_clock_time, time_buf);
+            set_digit_pair(s_clock_day_d, fmt.day);
+            if (strcmp(lv_label_get_text(s_clock_mo), fmt.month) != 0) {
+                lv_label_set_text(s_clock_mo, fmt.month);
+            }
+            set_digit_pair(s_clock_hr_d, fmt.hour);
+            set_digit_pair(s_clock_min_d, fmt.minute);
+            if (strcmp(lv_label_get_text(s_clock_ampm), fmt.ampm) != 0) {
+                lv_label_set_text(s_clock_ampm, fmt.ampm);
             }
         }
         s_home_clock_shown = show;
-        s_home_clock_minute = show ? minute_key : -1;
+        s_home_clock_minute = show ? fmt.minute_key : -1;
     }
-    int state_y = !paired ? PAM_HOME_STATE_Y_PAIR : (show ? PAM_HOME_STATE_Y_CLOCK : PAM_HOME_STATE_Y_SOLO);
+    int state_y = paired ? PAM_HOME_STATE_Y_READY : PAM_HOME_STATE_Y_PAIR;
     if (force || state_y != s_home_clock_state_y) {
         lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, state_y);
         s_home_clock_state_y = state_y;
     }
+}
+
+static lv_obj_t *make_side_label(lv_obj_t *face, int cx, int cy, uint32_t color)
+{
+    lv_obj_t *l = make_label(face, &lv_font_montserrat_18, color);
+    lv_obj_set_style_bg_opa(l, LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(l, LV_ALIGN_CENTER, cx - s_w / 2, cy - s_h / 2);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    return l;
+}
+
+static lv_obj_t *make_digit_pair(lv_obj_t *face, int cx, int cy, uint32_t color, lv_obj_t *cells[2])
+{
+    lv_obj_t *box = lv_obj_create(face);
+    lv_obj_remove_style_all(box);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(box, 2 * PAM_CLOCK_DIGIT_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(box, 0, 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    for (int i = 0; i < 2; i++) {
+        cells[i] = make_label(box, &lv_font_montserrat_40, color);
+        lv_obj_set_width(cells[i], PAM_CLOCK_DIGIT_W);
+        lv_obj_set_style_text_align(cells[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_bg_opa(cells[i], LV_OPA_TRANSP, 0);
+        lv_obj_remove_flag(cells[i], LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_align(box, LV_ALIGN_CENTER, cx - s_w / 2, cy - s_h / 2);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    return box;
 }
 #endif
 
@@ -3099,30 +3184,23 @@ static void build_screen(void)
     lv_obj_set_flag(status, LV_OBJ_FLAG_HIDDEN, s_home);   /* the home's battery stands in */
 
 #if CONFIG_MUSE_PAM_HOME_CLOCK
-    /* Synced date + HH:MM time centered cleanly in the black band above the avatar. */
-    s_clock_row = lv_obj_create(face);
-    lv_obj_remove_style_all(s_clock_row);
-    lv_obj_remove_flag(s_clock_row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(s_clock_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(s_clock_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(s_clock_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_clock_row, 10, 0);
-    lv_obj_set_style_bg_opa(s_clock_row, LV_OPA_TRANSP, 0);
-    lv_obj_align(s_clock_row, LV_ALIGN_TOP_MID, 0, PAM_HOME_CLOCK_Y);
-    s_clock_date = make_label(s_clock_row, &lv_font_montserrat_14, PAM_HOME_CLOCK_DATE_COLOR);
-    lv_obj_set_style_pad_bottom(s_clock_date, 2, 0);
-    s_clock_time = make_label(s_clock_row, &lv_font_montserrat_20, 0xffffff);
-    lv_obj_add_flag(s_clock_row, LV_OBJ_FLAG_HIDDEN);
+    /* Side date & 12-hour clock stacks (mock v10), uniform 44 px pitch. */
+    s_clock_wd = make_side_label(face, PAM_CLOCK_LEFT_X, PAM_CLOCK_DATE_W_Y, PAM_CLOCK_LABEL_COLOR);
+    s_clock_day_box = make_digit_pair(face, PAM_CLOCK_LEFT_X, PAM_CLOCK_DATE_D_Y, PAM_CLOCK_ACCENT_COLOR, s_clock_day_d);
+    s_clock_mo = make_side_label(face, PAM_CLOCK_LEFT_X, PAM_CLOCK_DATE_M_Y, PAM_CLOCK_LABEL_COLOR);
+    s_clock_hr_box = make_digit_pair(face, PAM_CLOCK_RIGHT_X, PAM_CLOCK_TIME_H_Y, PAM_CLOCK_HOUR_COLOR, s_clock_hr_d);
+    s_clock_min_box = make_digit_pair(face, PAM_CLOCK_RIGHT_X, PAM_CLOCK_TIME_M_Y, PAM_CLOCK_ACCENT_COLOR, s_clock_min_d);
+    s_clock_ampm = make_side_label(face, PAM_CLOCK_RIGHT_X, PAM_CLOCK_TIME_P_Y, PAM_CLOCK_LABEL_COLOR);
 #endif
 
     /* The compact layout leaves the state to the avatar and the caption,
      * unless the screen is tall enough to fit it in small type above Muse. */
     /* Sentence case in the UI font; the compact layout keeps its 8 px cell. */
 #if CONFIG_MUSE_PAM_HOME_CLOCK
-    s_state_lbl = make_label(face, &lv_font_montserrat_16, 0xffffff);
+    s_state_lbl = make_label(face, &lv_font_montserrat_18, PAM_CLOCK_ACCENT_COLOR);
     lv_obj_set_style_bg_opa(s_state_lbl, LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_letter_space(s_state_lbl, 0, 0);
-    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, PAM_HOME_STATE_Y_SOLO);
+    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, PAM_HOME_STATE_Y_READY);
 #else
     s_state_lbl = make_label(face, s_small ? &lv_font_unscii_8 : &lv_font_montserrat_20, 0xffffff);
 #if CONFIG_MUSE_AVATAR_FULL_BLEED
@@ -4808,11 +4886,16 @@ static void update_status(muse_mode_t mode, float now)
     }
     bool server_text = presence > MUSE_PRESENCE_IDLE && presence != MUSE_PRESENCE_BUSY && s_presence_text[0];
     if (server_text) name = s_presence_text;
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    if (mode == MUSE_MODE_IDLE && name == MODE_NAMES[MUSE_MODE_IDLE]) {
+        accent = PAM_CLOCK_ACCENT_COLOR;   /* lavender Ready matching side clock */
+    }
+#endif
 
     if (name != s_shown_name || (server_text && s_presence_version != s_shown_presence_version)) {
         const char *shown = server_text ? name : muse_lang_status(name);   /* the server's is translated already */
 #if CONFIG_MUSE_PAM_HOME_CLOCK
-        const lv_font_t *font = muse_lang_label_font(shown, &lv_font_montserrat_16);
+        const lv_font_t *font = muse_lang_label_font(shown, &lv_font_montserrat_18);
 #else
         /* The state in the UI font (Montserrat 20), the compact layout in its 8 px cell. */
         const lv_font_t *font = muse_lang_label_font(shown, s_small ? &lv_font_unscii_8 : &lv_font_montserrat_20);

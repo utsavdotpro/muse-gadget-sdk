@@ -129,12 +129,18 @@ transparent space already present in an asset remains.
 ## Home clock and SNTP sync
 
 With `CONFIG_MUSE_PAM_HOME_CLOCK=y`, the top 82 px black band above the 384 px
-bottom-anchored avatar displays compact connectivity/power status, the synced
-date and `HH:MM` time (no seconds, e.g. `Sun 27 Dec  18:46`), and `Ready` on
-transparent backgrounds with no patchy rectangles. Side microphone and power
-hint icons are hidden while physical button controls and the upper-left
-quick-mute speaker button stay active. When the clock is unset or unpaired,
-the clock row is hidden cleanly.
+bottom-anchored avatar holds only compact connectivity/power status and
+lavender `Ready` (`#A78BFA`) on transparent backgrounds with no patchy
+rectangles. The synced date and 12-hour clock sit in two vertical side stacks
+with a uniform 44 px row pitch and fixed 26 px tabular digit cells
+(`lv_font_montserrat_40` numerals, `lv_font_montserrat_18` labels):
+- Left stack (`x = 74`): weekday (`y = 242`, `#968FAF`), 2-digit day (`y = 286`, `#A78BFA`), month (`y = 330`, `#968FAF`).
+- Right stack (`x = 392`): 2-digit 12-hour (`y = 190`, `#F5F4FA`), 2-digit minute (`y = 234`, `#A78BFA`), `AM`/`PM` (`y = 278`, `#968FAF`).
+
+Side microphone and power hint icons are hidden while physical button controls
+and the original upper-left quick-mute speaker button stay untouched in their
+firmware position and size. When the clock is unset, unpaired, or showing the
+read-reply page, both side stacks are hidden cleanly.
 
 With `CONFIG_MUSE_PAM_SNTP_SYNC=y`, the device starts ESP-NETIF SNTP when Wi-Fi
 connects using `pool.ntp.org` with `time.google.com` fallback
