@@ -695,9 +695,6 @@ static void set_pair_ok(pair_ok_t card)
 }
 static lv_obj_t *s_upd_bar;   /* the update's bar, made at the first update (none before) */
 static lv_obj_t *s_canvas;
-#if CONFIG_MUSE_AVATAR_FULL_BLEED && CONFIG_MUSE_LATEST_REPLY
-static lv_obj_t *s_reply_avatar;
-#endif
 static lv_obj_t *s_mic_icon;
 static lv_obj_t *s_ptt_hint, *s_spk_hint, *s_pwr_hint;
 /* The rim hints' glyph size: the standard icon set's masks generated at 32 px
@@ -2939,15 +2936,6 @@ static void build_screen(void)
     muse_image_init();
     s_canvas = lv_image_create(face);
     lv_image_set_src(s_canvas, &s_muse_src);
-#if CONFIG_MUSE_AVATAR_FULL_BLEED && CONFIG_MUSE_LATEST_REPLY
-    if (muse_latest_reply_tile()) {
-        s_reply_avatar = lv_image_create(muse_latest_reply_tile());
-        lv_image_set_src(s_reply_avatar, &s_muse_src);
-        lv_obj_center(s_reply_avatar);
-        lv_obj_remove_flag(s_reply_avatar, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_move_background(s_reply_avatar);
-    }
-#endif
     lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, s_big_y);
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
     lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
@@ -5253,12 +5241,7 @@ static void frame_tick_body(void)
     if (s_image_dsc.data && !image_held_off()) {
         return;   /* the image covers the face */
     }
-    if (s_tv && lv_obj_get_scroll_x(s_tv) != lv_obj_get_x(s_face)
-#if CONFIG_MUSE_AVATAR_FULL_BLEED && CONFIG_MUSE_LATEST_REPLY
-        && !(lv_tileview_get_tile_active(s_tv) == muse_latest_reply_tile() &&
-             lv_obj_get_scroll_x(s_tv) == lv_obj_get_x(muse_latest_reply_tile()))
-#endif
-    ) {
+    if (s_tv && lv_obj_get_scroll_x(s_tv) != lv_obj_get_x(s_face)) {
         /* Off screen, or sliding to or from settings: hold still so the
          * slide gets the whole frame time. */
         return;
@@ -5392,14 +5375,6 @@ static void frame_tick_body(void)
     }
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
     face_bg_visibility();
-#endif
-#if CONFIG_MUSE_AVATAR_FULL_BLEED && CONFIG_MUSE_LATEST_REPLY
-    if (s_reply_avatar) {
-        lv_obj_set_flag(s_reply_avatar, LV_OBJ_FLAG_HIDDEN,
-                        muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible);
-        if (lv_tileview_get_tile_active(s_tv) == muse_latest_reply_tile())
-            lv_obj_invalidate(s_reply_avatar);
-    }
 #endif
 #endif
 #if CONFIG_MUSE_PIXEL_AVATAR

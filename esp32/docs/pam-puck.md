@@ -67,9 +67,10 @@ is available; voice notes retain the personal frame.
 The face canvas fills the 466-by-466 display. Personal stills are centre-cropped
 to cover it without stretching; use `--cover` on `avatar_clips.py convert` to
 centre-crop non-square clips instead of adding black bars. The round display
-also crops the square's corners. Status, captions and replies use dark
-translucent overlays; the separate latest-reply page retains the avatar behind
-its text. Black or transparent space already present in an asset remains.
+also crops the square's corners. On the main screen, status, captions and
+replies use dark translucent overlays. The separate latest-reply page keeps its
+original layout and background. Black or transparent space already present in
+an asset remains.
 
 ## Upstream sync
 

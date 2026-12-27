@@ -70,11 +70,11 @@ int main(void) {
     assert(lv_obj_get_style_bg_opa(s_reply_lbl,0)==LV_OPA_80);
     set_answer(-1);frame_tick(NULL);
 #if CONFIG_MUSE_LATEST_REPLY
-    assert(s_reply_avatar && lv_obj_get_parent(s_reply_avatar)==muse_latest_reply_tile());
+    assert(lv_obj_get_child_count(muse_latest_reply_tile())==3);
+    assert(lv_obj_get_style_bg_opa(muse_latest_reply_tile(),0)==LV_OPA_COVER);
+    assert(lv_obj_get_style_bg_opa(s_scroll,0)==LV_OPA_TRANSP);
     lv_tileview_set_tile(s_tv,muse_latest_reply_tile(),LV_ANIM_OFF);
     lv_obj_update_layout(s_tv);frame_tick(NULL);
-    assert(!lv_obj_has_flag(s_reply_avatar,LV_OBJ_FLAG_HIDDEN));
-    assert(lv_obj_get_style_bg_opa(s_scroll,0)==LV_OPA_80);
     lv_tileview_set_tile(s_tv,s_face,LV_ANIM_OFF);
     lv_obj_update_layout(s_tv);frame_tick(NULL);
 #endif
