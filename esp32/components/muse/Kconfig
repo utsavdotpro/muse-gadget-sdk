@@ -151,6 +151,15 @@ menu "Muse"
             Keeps up to 32 KiB in PSRAM until reboot; receiver message slots
             use 256 KiB. No conversation text is written to flash.
 
+    config MUSE_PAM_WORK_STATUS
+        bool "Pam work status page"
+        depends on MUSE_LATEST_REPLY && MUSE_BOARD_WAVESHARE_S3_175C
+        depends on !MUSE_GADGET_BLE_AUDIO && !MUSE_UI_FREEINK
+        default n
+        help
+            Add a round-safe page showing up to four work items sent by the
+            connected VM. The page marks the age of the last received update.
+
     config MUSE_SETTINGS_RESTART_HOOKS
         bool "The firmware reports the last reset and restarts for Settings"
         depends on MUSE_ENABLED && !MUSE_UI_FREEINK

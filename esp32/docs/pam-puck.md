@@ -65,6 +65,35 @@ same confirmed slot, again without erasing NVS. A future fork-hosted OTA needs
 its own authenticated distribution and compatibility/rollback design; this
 profile provides no OTA hosting or update path.
 
+## Pam work status
+
+The fourth swipe page sits between Latest Reply and the face. It starts with
+empty cells; no task feed exists in avatar sync. Chat's `agent.status` and
+`task.status` events report run activity, not a ranked four-item work list.
+
+The device advertises `pam.work_status` on its existing authenticated Link
+command channel. Pam can invoke that command on this puck with one string
+parameter, `items_json`, containing a complete ordered JSON array of zero to
+four objects. Each object has a short `title` (at most 63 UTF-8 bytes) and a
+`status`: `in_progress`, `waiting_for_utsav`, `done`, or `blocked`. For
+example, `items_json` can be `[]` to clear the grid. A successful command
+replaces the whole snapshot in RAM; it is cleared on account/server changes
+and reboot. It does not update other gadgets.
+
+Example command parameters (replace the illustrative title):
+
+```json
+{"items_json":"[{\"title\":\"<work item>\",\"status\":\"in_progress\"}]"}
+```
+
+Pam must send the snapshot on changes and repeat it every 60 seconds; there
+is no automatic producer in this repository. The page shows time since the
+last receipt and marks it stale after 120 seconds. That is receipt age, not
+proof that Pam's underlying task data is current. The VM's ability to route
+this new command and real puck behavior remain unverified.
+
+[Status mock (example data only)](pam-work-status-mock.svg).
+
 ## Personal animation
 
 Follow [avatar-sources.md](avatar-sources.md#phone-animation-development-preview)
