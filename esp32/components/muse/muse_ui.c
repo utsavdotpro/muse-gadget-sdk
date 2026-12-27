@@ -33,6 +33,9 @@
 #if CONFIG_MUSE_PAM_WORK_STATUS
 #include "muse_work_status.h"
 #endif
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+#include "muse_clock.h"
+#endif
 
 #include <stdatomic.h>
 #include "muse_options_ui.h"
@@ -735,6 +738,22 @@ static bool s_caption_shown;
 static lv_obj_t *s_state_lbl;
 static lv_obj_t *s_name_lbl;    /* this gadget's own name, to tell it from the next one */
 static lv_obj_t *s_power_lbl;
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+#define PAM_HOME_STATUS_Y 17
+#define PAM_HOME_CLOCK_Y 33
+#define PAM_HOME_STATE_Y_CLOCK 58
+#define PAM_HOME_STATE_Y_SOLO 44
+#define PAM_HOME_STATE_Y_PAIR 39
+#define PAM_HOME_NAME_Y 60
+#define PAM_HOME_CLOCK_DATE_COLOR 0xb9b2ca
+static lv_obj_t *s_clock_row;
+static lv_obj_t *s_clock_date;
+static lv_obj_t *s_clock_time;
+static bool s_home_clock_paired;
+static int s_home_clock_minute = -2;
+static int s_home_clock_state_y = -1;
+static bool s_home_clock_shown;
+#endif
 static lv_obj_t *s_caption_lbl;
 static lv_obj_t *s_reply_lbl;   /* full layout: the reply's page while answering */
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
@@ -1452,6 +1471,10 @@ static void on_touch_mic(lv_event_t *e)
 /* Icons beside the physical buttons, in place of an instruction caption. */
 static void build_button_icons(lv_obj_t *face)
 {
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    (void)face;
+    return;   /* hide side mic and power icons; physical controls and speaker stay */
+#endif
     if (muse_board->rim_controls) return;   /* dedicated rim hints below */
     const muse_button_hint_t *t = &muse_board->talk_hint, *a = &muse_board->aux_hint;
     s_mic_icon = make_mic(face, s_tall ? 24 : s_small ? 12 : 26);
@@ -1870,6 +1893,67 @@ static const char *live_caption_tail(const char *text, const answer_layout_t *la
 static void update_control_hints(muse_mode_t mode);
 
 /* Switches to answer layout `which`, or back to the usual one for -1. */
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+static bool home_clock_format(bool synced, const struct tm *tm, char *date_out, size_t date_cap,
+                              char *time_out, size_t time_cap, int *minute_key)
+{
+    if (date_cap) date_out[0] = '\0';
+    if (time_cap) time_out[0] = '\0';
+    if (minute_key) *minute_key = -1;
+    if (!synced || !tm || !date_cap || !time_cap) {
+        return false;
+    }
+    if (!strftime(date_out, date_cap, "%a %e %b", tm)) {
+        date_out[0] = '\0';
+        return false;
+    }
+    /* "%e" pads single-digit days with a space: "Sun  8 Oct" -> "Sun 8 Oct". */
+    char *dbl = strstr(date_out, "  ");
+    if (dbl) memmove(dbl, dbl + 1, strlen(dbl));
+    if (!strftime(time_out, time_cap, "%H:%M", tm)) {
+        date_out[0] = '\0';
+        time_out[0] = '\0';
+        return false;
+    }
+    if (minute_key) {
+        *minute_key = tm->tm_year * 535680 + tm->tm_yday * 1440 + tm->tm_hour * 60 + tm->tm_min;
+    }
+    return true;
+}
+
+static void update_home_clock(bool paired, bool force)
+{
+    if (!s_clock_row || !s_state_lbl) {
+        return;
+    }
+    s_home_clock_paired = paired;
+    struct tm tm;
+    char date_buf[24], time_buf[8];
+    int minute_key = -1;
+    bool synced = home_clock_format(muse_clock_local(&tm), &tm, date_buf, sizeof(date_buf),
+                                    time_buf, sizeof(time_buf), &minute_key);
+    bool show = synced && paired && s_answer != ANSWER_READ;
+    if (force || show != s_home_clock_shown || (show && minute_key != s_home_clock_minute)) {
+        lv_obj_set_flag(s_clock_row, LV_OBJ_FLAG_HIDDEN, !show);
+        if (show) {
+            if (strcmp(lv_label_get_text(s_clock_date), date_buf) != 0) {
+                lv_label_set_text(s_clock_date, date_buf);
+            }
+            if (strcmp(lv_label_get_text(s_clock_time), time_buf) != 0) {
+                lv_label_set_text(s_clock_time, time_buf);
+            }
+        }
+        s_home_clock_shown = show;
+        s_home_clock_minute = show ? minute_key : -1;
+    }
+    int state_y = !paired ? PAM_HOME_STATE_Y_PAIR : (show ? PAM_HOME_STATE_Y_CLOCK : PAM_HOME_STATE_Y_SOLO);
+    if (force || state_y != s_home_clock_state_y) {
+        lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, state_y);
+        s_home_clock_state_y = state_y;
+    }
+}
+#endif
+
 static void set_answer(int which)
 {
     const answer_layout_t *was = s_answer >= 0 ? &s_answers[s_answer] : NULL;
@@ -1892,6 +1976,9 @@ static void set_answer(int which)
     if (s_home) {
         muse_home_set_hidden(l != NULL);
     }
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    update_home_clock(s_home_clock_paired, false);
+#endif
     s_face_bg_reply = l != NULL;   /* a reply's text reads on black, not over the picture */
     face_bg_visibility();
     if (l) {
@@ -2989,11 +3076,17 @@ static void build_screen(void)
     lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(status, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(status, s_small ? 4 : 8, 0);
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    lv_obj_set_style_pad_column(status, 6, 0);
+    lv_obj_set_style_bg_opa(status, LV_OPA_TRANSP, 0);
+    lv_obj_align(status, LV_ALIGN_TOP_MID, 0, PAM_HOME_STATUS_Y);
+#else
 #if CONFIG_MUSE_AVATAR_FULL_BLEED
     lv_obj_set_style_bg_color(status, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(status, LV_OPA_80, 0);
 #endif
     lv_obj_align(status, LV_ALIGN_TOP_MID, 0, muse_board->rim_controls ? 40 : s_small ? 1 : 20 + s_dy);
+#endif
     s_mute_icon = muse_board->audio_init && !s_home ? make_label(status, &lv_font_montserrat_14, COLOR_DIM) : NULL;
     s_wifi_icon = make_label(status, &lv_font_montserrat_14, COLOR_DIM);
     s_ble_icon = make_label(status, &lv_font_montserrat_14, COLOR_DIM);
@@ -3005,9 +3098,32 @@ static void build_screen(void)
     s_power_lbl = make_label(status, &lv_font_unscii_8, COLOR_DIM);
     lv_obj_set_flag(status, LV_OBJ_FLAG_HIDDEN, s_home);   /* the home's battery stands in */
 
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    /* Synced date + HH:MM time centered cleanly in the black band above the avatar. */
+    s_clock_row = lv_obj_create(face);
+    lv_obj_remove_style_all(s_clock_row);
+    lv_obj_remove_flag(s_clock_row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_clock_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(s_clock_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_clock_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_clock_row, 10, 0);
+    lv_obj_set_style_bg_opa(s_clock_row, LV_OPA_TRANSP, 0);
+    lv_obj_align(s_clock_row, LV_ALIGN_TOP_MID, 0, PAM_HOME_CLOCK_Y);
+    s_clock_date = make_label(s_clock_row, &lv_font_montserrat_14, PAM_HOME_CLOCK_DATE_COLOR);
+    lv_obj_set_style_pad_bottom(s_clock_date, 2, 0);
+    s_clock_time = make_label(s_clock_row, &lv_font_montserrat_20, 0xffffff);
+    lv_obj_add_flag(s_clock_row, LV_OBJ_FLAG_HIDDEN);
+#endif
+
     /* The compact layout leaves the state to the avatar and the caption,
      * unless the screen is tall enough to fit it in small type above Muse. */
     /* Sentence case in the UI font; the compact layout keeps its 8 px cell. */
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    s_state_lbl = make_label(face, &lv_font_montserrat_16, 0xffffff);
+    lv_obj_set_style_bg_opa(s_state_lbl, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_letter_space(s_state_lbl, 0, 0);
+    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, PAM_HOME_STATE_Y_SOLO);
+#else
     s_state_lbl = make_label(face, s_small ? &lv_font_unscii_8 : &lv_font_montserrat_20, 0xffffff);
 #if CONFIG_MUSE_AVATAR_FULL_BLEED
     lv_obj_set_style_bg_color(s_state_lbl, lv_color_black(), 0);
@@ -3015,6 +3131,7 @@ static void build_screen(void)
 #endif
     lv_obj_set_style_text_letter_space(s_state_lbl, s_small ? 1 : 0, 0);
     lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, muse_board->rim_controls ? 64 : s_small ? 22 : 40 + s_dy);
+#endif
     lv_obj_set_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN, s_small && !s_tall && s_h < 200);
 
     /* This gadget's own name, dim under the state while it's unpaired: with
@@ -3022,6 +3139,10 @@ static void build_screen(void)
      * Muse app. update_chrome() fills it in, shortens it to the hex tail on a
      * screen too narrow for the whole thing, and empties it once paired. */
     s_name_lbl = make_label(face, s_small ? &lv_font_unscii_8 : &lv_font_unscii_16, COLOR_DIM);
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    lv_obj_set_style_bg_opa(s_name_lbl, LV_OPA_TRANSP, 0);
+    int name_y = PAM_HOME_NAME_Y;
+#else
 #if CONFIG_MUSE_AVATAR_FULL_BLEED
     lv_obj_set_style_bg_color(s_name_lbl, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_name_lbl, LV_OPA_80, 0);
@@ -3030,6 +3151,7 @@ static void build_screen(void)
      * letters, the caption font's 16 px (update_status). */
     int state_h = lv_font_get_line_height(muse_lang_label_font(muse_lang_status("READY"), &lv_font_unscii_8));
     int name_y = muse_board->rim_controls ? 88 : s_small ? 24 + state_h : 60 + s_dy;
+#endif
 #if CONFIG_MUSE_CJK_FONT_24
     if (!muse_board->rim_controls && !s_small) {
         /* The state label may be in the 24 px CJK font (28 px line box): start the name below it. */
@@ -4055,6 +4177,9 @@ static bool update_sleep(void)
         if (lv_obj_get_style_bg_opa(s_cover, 0) == LV_OPA_COVER) {
             lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
         }
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+        update_home_clock(s_home_clock_paired, true);
+#endif
     }
     if (!s_dark) {
         int target = muse_settings_brightness();
@@ -4492,6 +4617,9 @@ static void update_chrome(float now)
     if (s_mic_icon && !muse_board->rim_controls && s_answer < 0 && mic == lv_obj_has_flag(s_mic_icon, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(s_mic_icon, LV_OBJ_FLAG_HIDDEN, !mic);
     }
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    update_home_clock(paired, false);
+#endif
 
     if (s_home) {
         muse_home_state_t hs = {
@@ -4563,6 +4691,13 @@ static void update_power(float now)
 
     muse_power_t p = muse_state_power();
     char buf[32];
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+    if (p.battery_pct < 0) {
+        strlcpy(buf, p.usb ? "USB" : "", sizeof(buf));
+    } else {
+        snprintf(buf, sizeof(buf), "%s%d%%", p.charging ? "+" : "", p.battery_pct);
+    }
+#else
     if (p.battery_pct < 0) {
         strlcpy(buf, p.usb ? (s_small ? "USB" : muse_lang_status("USB power")) : "", sizeof(buf));
     } else if (s_small) {
@@ -4572,6 +4707,7 @@ static void update_power(float now)
     } else {
         snprintf(buf, sizeof(buf), muse_lang_status("Battery %d%%"), p.battery_pct);
     }
+#endif
     if (strcmp(buf, lv_label_get_text(s_power_lbl)) != 0) {
         lv_obj_set_style_text_font(s_power_lbl, muse_lang_label_font(buf, &lv_font_unscii_8), 0);
         lv_label_set_text(s_power_lbl, buf);
@@ -4667,8 +4803,12 @@ static void update_status(muse_mode_t mode, float now)
 
     if (name != s_shown_name || (server_text && s_presence_version != s_shown_presence_version)) {
         const char *shown = server_text ? name : muse_lang_status(name);   /* the server's is translated already */
+#if CONFIG_MUSE_PAM_HOME_CLOCK
+        const lv_font_t *font = muse_lang_label_font(shown, &lv_font_montserrat_16);
+#else
         /* The state in the UI font (Montserrat 20), the compact layout in its 8 px cell. */
         const lv_font_t *font = muse_lang_label_font(shown, s_small ? &lv_font_unscii_8 : &lv_font_montserrat_20);
+#endif
         lv_obj_set_style_text_font(s_state_lbl, font, 0);
         static bool s_label_cut;   /* sized for a server label: one line, cut with dots */
         if ((server_text || s_label_cut) && !muse_board->rim_controls) {

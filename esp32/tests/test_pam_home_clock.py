@@ -1,0 +1,144 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Licensed under the Apache License, Version 2.0.
+
+"""Verify the puck home clock formatting, hide-hints guard, and top-band geometry."""
+
+import math
+import os
+import shlex
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PamHomeClockTest(unittest.TestCase):
+    def test_clock_format_and_minute_key(self):
+        ui = (ROOT / "components/muse/muse_ui.c").read_text()
+        start = ui.index("static bool home_clock_format(")
+        end = ui.index("static void update_home_clock(")
+        func = ui[start:end]
+
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+''' + func + r'''
+int main(void) {
+    char date[24] = "stale", time_s[8] = "99:99";
+    int key1 = 999, key2 = 999;
+
+    /* Unset clock clears outputs and returns false. */
+    struct tm tm = {0};
+    assert(!home_clock_format(false, &tm, date, sizeof(date), time_s, sizeof(time_s), &key1));
+    assert(date[0] == '\0' && time_s[0] == '\0' && key1 == -1);
+    assert(!home_clock_format(true, NULL, date, sizeof(date), time_s, sizeof(time_s), &key1));
+
+    /* Sun 27 Dec 2026 18:46:59 -> "Sun 27 Dec" + "18:46" (no seconds). */
+    tm.tm_year = 126;
+    tm.tm_mon = 11;
+    tm.tm_mday = 27;
+    tm.tm_yday = 360;
+    tm.tm_wday = 0;
+    tm.tm_hour = 18;
+    tm.tm_min = 46;
+    tm.tm_sec = 59;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key1));
+    assert(strcmp(date, "Sun 27 Dec") == 0);
+    assert(strcmp(time_s, "18:46") == 0);
+    assert(strlen(time_s) == 5);
+    assert(key1 > 0);
+
+    /* Same minute, different second -> same minute key. */
+    tm.tm_sec = 0;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key2));
+    assert(key2 == key1);
+
+    /* Next minute -> new minute key, updated HH:MM. */
+    tm.tm_min = 47;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key2));
+    assert(strcmp(time_s, "18:47") == 0);
+    assert(key2 == key1 + 1);
+
+    /* Single-digit day collapses %e double space: "Thu  8 Oct" -> "Thu 8 Oct". */
+    tm.tm_mon = 9;
+    tm.tm_mday = 8;
+    tm.tm_yday = 280;
+    tm.tm_wday = 4;
+    tm.tm_hour = 0;
+    tm.tm_min = 5;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key1));
+    assert(strcmp(date, "Thu 8 Oct") == 0);
+    assert(strcmp(time_s, "00:05") == 0);
+
+    /* Day rollover at midnight changes minute key. */
+    tm.tm_yday = 281;
+    tm.tm_mday = 9;
+    tm.tm_wday = 5;
+    tm.tm_hour = 0;
+    tm.tm_min = 0;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key2));
+    assert(key2 != key1);
+
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "t.c"
+            exe = Path(tmp) / "t"
+            src.write_text(code)
+            cc = shlex.split(os.environ.get("CC", "cc"))
+            subprocess.run(cc + ["-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_profile_flags_and_top_band_geometry(self):
+        cfg = (ROOT / "devices/sdkconfig.pam-puck").read_text()
+        self.assertIn("CONFIG_MUSE_PAM_HOME_CLOCK=y", cfg)
+        self.assertIn("CONFIG_MUSE_AVATAR_CANVAS_PX=384", cfg)
+        self.assertIn("CONFIG_MUSE_AVATAR_FULL_BLEED=y", cfg)
+
+        ui = (ROOT / "components/muse/muse_ui.c").read_text()
+        # Wake forces clock refresh immediately.
+        self.assertIn("update_home_clock(s_home_clock_paired, true);", ui)
+        # Side mic/power hints are skipped while build_speaker stays active.
+        self.assertIn("hide side mic and power icons; physical controls and speaker stay", ui)
+        self.assertIn("build_speaker(face, spk_x, spk_y);", ui)
+        # No patchy LV_OPA_80 strips in the PAM home header.
+        self.assertIn("lv_obj_set_style_bg_opa(s_clock_row, LV_OPA_TRANSP, 0);", ui)
+        self.assertIn("lv_obj_set_style_bg_opa(s_state_lbl, LV_OPA_TRANSP, 0);", ui)
+
+        # Geometry check against the 466x466 round display, 384px bottom canvas, and swollen speaker.
+        def const(name):
+            prefix = f"#define {name} "
+            for line in ui.splitlines():
+                if line.startswith(prefix):
+                    return int(line[len(prefix):].strip())
+            raise AssertionError(f"missing {name}")
+
+        status_y = const("PAM_HOME_STATUS_Y")
+        clock_y = const("PAM_HOME_CLOCK_Y")
+        state_y_clock = const("PAM_HOME_STATE_Y_CLOCK")
+        avatar_top = (466 - 384)  # 82
+        ring_in = 466 // 2 - 10   # 223
+        spk_r = (64 + 8) // 2     # 36
+        spk_y = -ring_in * 5 // 8
+        spk_top_swollen = 466 // 2 + spk_y - spk_r  # 57
+
+        # Clean vertical ordering inside the 82px black band above the avatar.
+        self.assertLess(status_y + 14, clock_y + 1)
+        self.assertLessEqual(clock_y + 23, spk_top_swollen)
+        self.assertLess(clock_y + 23, state_y_clock)
+        self.assertLess(state_y_clock + 19, avatar_top)
+
+        # Safe chords inside the inner ring at the clock row.
+        dy = 466 // 2 - clock_y
+        ring_chord = 2 * math.sqrt(ring_in * ring_in - dy * dy)
+        self.assertGreater(ring_chord, 180)
+
+
+if __name__ == "__main__":
+    unittest.main()

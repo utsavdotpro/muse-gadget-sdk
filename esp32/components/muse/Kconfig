@@ -160,6 +160,17 @@ menu "Muse"
             Add a round-safe page showing up to four work items sent by the
             connected VM. The page marks the age of the last received update.
 
+    config MUSE_PAM_HOME_CLOCK
+        bool "Show date and HH:MM time above the puck avatar and hide side hints"
+        depends on MUSE_AVATAR_FULL_BLEED && MUSE_BOARD_WAVESHARE_S3_175C
+        depends on !MUSE_GADGET_BLE_AUDIO && !MUSE_UI_FREEINK
+        default n
+        help
+            Show the synced date and HH:MM time with Ready in the top black
+            band above the bottom-anchored avatar on seamless black, and hide
+            the side microphone and power hint icons while keeping physical
+            controls and the quick-mute speaker button.
+
     config MUSE_SETTINGS_RESTART_HOOKS
         bool "The firmware reports the last reset and restarts for Settings"
         depends on MUSE_ENABLED && !MUSE_UI_FREEINK
