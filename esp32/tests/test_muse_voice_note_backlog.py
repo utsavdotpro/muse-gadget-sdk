@@ -103,6 +103,49 @@ class PcmStreamBufferTest(unittest.TestCase):
         at = source.index(start)
         return source[at:source.index("\n}\n", at) + 3]
 
+    def test_experimental_stream_aborts_on_partial_write_disconnect_or_owner_change(self) -> None:
+        src = (ROOT / "components/muse/muse_voice.c").read_text()
+        stream = self.function(src, "static void stream_chunk(")
+        self.run_harness(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#define MUSE_AUDIO_CHUNK 320
+static bool s_live, s_stream_failed, ready, owner;
+static size_t accepted, writes, cancels;
+static bool muse_chat_ready(void) { return ready; }
+static bool rec_owner_current(void) { return owner; }
+static size_t muse_chat_turn_audio_wait(const int16_t *p, size_t frames, int ms) {
+    assert(p && frames == MUSE_AUDIO_CHUNK && ms == 0);
+    writes++;
+    return accepted;
+}
+static void muse_chat_turn_cancel(void) { cancels++; }
+""" + stream + r"""
+int main(void) {
+    int16_t pcm[MUSE_AUDIO_CHUNK] = {0};
+    s_live = ready = owner = true;
+    accepted = MUSE_AUDIO_CHUNK;
+    stream_chunk(pcm);
+    assert(s_live && !s_stream_failed && writes == 1 && !cancels);
+    accepted--;
+    stream_chunk(pcm);
+    assert(!s_live && s_stream_failed && writes == 2 && cancels == 1);
+    s_live = true; s_stream_failed = false; accepted++;
+    ready = false;
+    stream_chunk(pcm);
+    assert(!s_live && s_stream_failed && writes == 2 && cancels == 2);
+    s_live = true; s_stream_failed = false; ready = true; owner = false;
+    stream_chunk(pcm);
+    assert(!s_live && s_stream_failed && writes == 2 && cancels == 3);
+    s_stream_failed = false;
+    stream_chunk(pcm);
+    assert(s_stream_failed && writes == 2 && cancels == 3);
+    return 0;
+}
+""")
+
     def test_buffer_growth_preserves_audio_and_reserve(self) -> None:
         src = (ROOT / "components/muse/muse_voice.c").read_text()
         grow = self.function(src, "static bool grow_rec(")
