@@ -5,6 +5,9 @@ It adds live calls and personal still/clip playback to the normal Wi-Fi
 profile. On an awake screen, a short press of the top button starts or ends a
 realtime call; holding it records a voice note. Voice-note replies are text
 unless a separate speech provider is configured; this profile does not add one.
+The chat reply parser handles text fields and transcript text blocks; a native
+reply audio attachment payload and codec have not been verified. Outbound
+voice notes use base64-encoded PCM WAV, which does not establish a reply format.
 It disables Home Link OTA so a stock update cannot replace the custom app.
 It does not enable wake word or the optional pixel-pack renderer.
 
