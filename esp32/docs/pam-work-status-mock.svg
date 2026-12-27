@@ -1,22 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="466" height="510" viewBox="0 0 466 510">
   <rect width="466" height="510" fill="#222"/>
   <circle cx="233" cy="233" r="233" fill="#000"/>
-  <g font-family="sans-serif">
-    <text x="81" y="93" fill="#d8d2ff" font-size="16">PAM WORK</text>
-    <path d="M232 109v246M73 231h320" stroke="#45404f"/>
+  <g font-family="sans-serif" text-anchor="middle">
+    <path d="M233 0v466M0 233h466" stroke="#45404f" stroke-width="2"/>
     <g fill="#fff" font-size="20">
-      <text x="81" y="133">Example item</text>
-      <text x="241" y="133">Example item</text>
-      <text x="81" y="257">Example item</text>
-      <text x="241" y="257">Example item</text>
+      <text x="145" y="96">Example item</text>
+      <text x="321" y="96">Example item</text>
+      <text x="145" y="272">Example item</text>
+      <text x="321" y="272">Example item</text>
     </g>
-    <g font-size="16">
-      <text x="81" y="200" fill="#8bc4ff">In progress</text>
-      <text x="241" y="200" fill="#ffd184">Waiting for you</text>
-      <text x="81" y="324" fill="#a2e2ad">Done</text>
-      <text x="241" y="324" fill="#ffa4a4">Blocked</text>
-      <text x="81" y="386" fill="#b9b2ca">Stale - received 2m ago</text>
-      <text x="233" y="493" fill="#fff" text-anchor="middle">MOCK — EXAMPLE DATA</text>
-    </g>
+    <circle cx="222" cy="222" r="6" fill="#8bc4ff"/>
+    <circle cx="244" cy="222" r="6" fill="#ffd184"/>
+    <circle cx="222" cy="244" r="6" fill="#a2e2ad"/>
+    <circle cx="244" cy="244" r="6" fill="#ffa4a4"/>
+    <text x="233" y="493" fill="#fff" font-size="16">MOCK — EXAMPLE DATA</text>
   </g>
 </svg>

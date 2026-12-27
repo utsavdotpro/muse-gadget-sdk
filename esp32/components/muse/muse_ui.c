@@ -4131,6 +4131,10 @@ static void update_chrome(float now)
         bool locked = muse_passcode_ui_locked_face();   /* locked: no Status, Settings or menus */
         s_swipe_enabled = (!page || !subpage) && !muse_home_holding() && !call && !locked;
         update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
+        bool work_page = false;
+#if CONFIG_MUSE_PAM_WORK_STATUS
+        work_page = active == s_work_status;
+#endif
         int dot = page ? s_ndots - 1 : active == s_face ? s_ndots - 2 : active == s_status ? s_ndots - 3
 #if CONFIG_MUSE_PAM_WORK_STATUS
             : active == s_work_status ? 1
@@ -4140,14 +4144,15 @@ static void update_chrome(float now)
         if (active == s_work_status) muse_work_status_tick();
 #endif
         bool bench = muse_home_bench_shown();   /* the "Bench" mark takes their place */
-        int shown = dot * 2 + (page && subpage) + (locked ? 8 : 0) + (bench ? 16 : 0);
+        int shown = dot * 2 + (page && subpage) + (locked ? 8 : 0) + (bench ? 16 : 0) + (work_page ? 32 : 0);
         if (shown != s_shown_page) {
             for (int i = 0; i < s_ndots; i++) {
                 muse_theme_set_style_bg_color(s_dots[i], lv_color_hex(i == dot ? COLOR_DOT_ON : COLOR_DOT_OFF), 0);
                 /* None on the Settings list either (the cards
                  * run to the bottom), nor on the locked face (its lock glyph
                  * takes their place, muse_home.c), nor while "Bench" shows. */
-                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench);
+                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN,
+                                (page && (subpage || s_home)) || locked || bench || work_page);
             }
             s_shown_page = shown;
         }

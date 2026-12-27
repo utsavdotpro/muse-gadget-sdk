@@ -87,9 +87,9 @@ Example command parameters (replace the illustrative title):
 ```
 
 Pam must send the snapshot on changes and repeat it every 60 seconds; there
-is no automatic producer in this repository. The page shows time since the
-last receipt and marks it stale after 120 seconds. That is receipt age, not
-proof that Pam's underlying task data is current. The VM's ability to route
+is no automatic producer in this repository. The page marks the snapshot
+stale after 120 seconds. That is receipt age, not proof that Pam's underlying
+task data is current. Long titles scroll within their quadrants. The VM's ability to route
 this new command and real puck behavior remain unverified.
 
 [Status mock (example data only)](pam-work-status-mock.svg).
