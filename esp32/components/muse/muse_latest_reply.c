@@ -183,6 +183,10 @@ void muse_latest_reply_build(lv_obj_t *tileview, muse_latest_reply_font_t font_f
     lv_label_set_text(title, muse_lang_menu("LATEST REPLY"));
     lv_obj_set_style_text_font(title, muse_lang_label_font(lv_label_get_text(title), &lv_font_unscii_16), 0);
     muse_theme_set_style_text_color(title, lv_color_hex(0x8b84a8), 0);
+#if CONFIG_MUSE_AVATAR_FULL_BLEED
+    lv_obj_set_style_bg_color(title, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(title, LV_OPA_80, 0);
+#endif
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 55);
 
     s_scroll = lv_obj_create(s_tile);
@@ -193,6 +197,10 @@ void muse_latest_reply_build(lv_obj_t *tileview, muse_latest_reply_font_t font_f
     lv_obj_set_scrollbar_mode(s_scroll, LV_SCROLLBAR_MODE_ACTIVE);
     lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_set_style_pad_all(s_scroll, 4, 0);
+#if CONFIG_MUSE_AVATAR_FULL_BLEED
+    lv_obj_set_style_bg_color(s_scroll, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_scroll, LV_OPA_80, 0);
+#endif
     muse_theme_set_style_bg_color(s_scroll, lv_color_hex(0x8b84a8), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(s_scroll, LV_OPA_COVER, LV_PART_SCROLLBAR);
     lv_obj_set_style_width(s_scroll, 2, LV_PART_SCROLLBAR);

@@ -2,7 +2,9 @@
 
 This local profile targets the Waveshare ESP32-S3-Touch-AMOLED-1.75C.
 It adds live calls and personal still/clip playback to the normal Wi-Fi
-profile. A tap starts or ends a call; holding still records a voice note.
+profile. On an awake screen, a short press of the top button starts or ends a
+realtime call; holding it records a voice note. Voice-note replies are text
+unless a separate speech provider is configured; this profile does not add one.
 It disables Home Link OTA so a stock update cannot replace the custom app.
 It does not enable wake word or the optional pixel-pack renderer.
 
@@ -61,6 +63,13 @@ automatically when the avatar changes. They are prerecorded video, not the
 phone's interactive 3D rig, and there are no personal talking, listening,
 error or shutdown rigs. Call listening/speaking plays paced idle when a pack
 is available; voice notes retain the personal frame.
+
+The face canvas fills the 466-by-466 display. Personal stills are centre-cropped
+to cover it without stretching; use `--cover` on `avatar_clips.py convert` to
+centre-crop non-square clips instead of adding black bars. The round display
+also crops the square's corners. Status, captions and replies use dark
+translucent overlays; the separate latest-reply page retains the avatar behind
+its text. Black or transparent space already present in an asset remains.
 
 ## Upstream sync
 

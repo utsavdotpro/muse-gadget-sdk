@@ -15,6 +15,9 @@
 #include "sim_services.h"
 #include "muse_avatar.h"
 #include "../../components/muse/muse_ui.c"
+#if CONFIG_MUSE_AVATAR_FULL_BLEED && CONFIG_MUSE_LATEST_REPLY
+#include "../../components/muse/muse_latest_reply.c"
+#endif
 
 static muse_avatar_source_t selected;
 static bool image_available = true;
@@ -60,6 +63,22 @@ int main(void) {
     muse_dec_close(NULL,&missing);
     image_available=true;frame_tick(NULL);
     assert(s_avatar_visible && !lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+#if CONFIG_MUSE_AVATAR_FULL_BLEED
+    assert(s_canvas_px==LV_MIN(s_w,s_h) && s_big_y==0);
+    set_answer(ANSWER_READ);frame_tick(NULL);
+    assert(s_muse_src.header.w==s_canvas_px && s_muse_y==0);
+    assert(lv_obj_get_style_bg_opa(s_reply_lbl,0)==LV_OPA_80);
+    set_answer(-1);frame_tick(NULL);
+#if CONFIG_MUSE_LATEST_REPLY
+    assert(s_reply_avatar && lv_obj_get_parent(s_reply_avatar)==muse_latest_reply_tile());
+    lv_tileview_set_tile(s_tv,muse_latest_reply_tile(),LV_ANIM_OFF);
+    lv_obj_update_layout(s_tv);frame_tick(NULL);
+    assert(!lv_obj_has_flag(s_reply_avatar,LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_get_style_bg_opa(s_scroll,0)==LV_OPA_80);
+    lv_tileview_set_tile(s_tv,s_face,LV_ANIM_OFF);
+    lv_obj_update_layout(s_tv);frame_tick(NULL);
+#endif
+#endif
     s_face_bg_buf=pixels;face_bg_visibility();frame_tick(NULL);
     assert(lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
     s_face_bg_buf=NULL;face_bg_visibility();frame_tick(NULL);
