@@ -4193,7 +4193,7 @@ static void hc_on_bubble_gate(lv_event_t *e)
     }
 }
 
-/* Double-tap on empty black canvas background smoothly recentres on Sound. */
+/* Double-tap on empty black canvas background smoothly recentres to top. */
 static void hc_on_bg_click(lv_event_t *e)
 {
     if (lv_event_get_target(e) != s_hc_canvas) {
@@ -4210,7 +4210,7 @@ static void hc_on_bg_click(lv_event_t *e)
     int64_t now = esp_timer_get_time();
     if (s_hc_last_bg_tap_us && now - s_hc_last_bg_tap_us < 400000) {
         s_hc_last_bg_tap_us = 0;
-        lv_obj_scroll_to(s_hc_canvas, s_hc_bounds.init_scroll_x, s_hc_bounds.init_scroll_y, LV_ANIM_ON);
+        lv_obj_scroll_to(s_hc_canvas, 0, s_hc_bounds.init_scroll_y, LV_ANIM_ON);
     } else {
         s_hc_last_bg_tap_us = now;
     }
@@ -4227,11 +4227,7 @@ static void hc_reflow(void)
         visible[i] = s_hc_items[i].obj && !lv_obj_has_flag(s_hc_items[i].obj, LV_OBJ_FLAG_HIDDEN);
     }
     int n_vis = muse_hc_assign_slots(visible, s_hc_count, slots);
-    muse_hc_bounds_t old_b = s_hc_bounds;
-    int32_t old_sx = lv_obj_get_scroll_x(s_hc_canvas);
     int32_t old_sy = lv_obj_get_scroll_y(s_hc_canvas);
-    int dx = old_b.content_w > 0 ? old_sx - old_b.init_scroll_x : 0;
-    int dy = old_b.content_h > 0 ? old_sy - old_b.init_scroll_y : 0;
 
     muse_hc_compute_bounds(&s_hc_geom, n_vis, &s_hc_bounds);
     int half_b = s_hc_geom.bubble_px / 2;
@@ -4247,9 +4243,8 @@ static void hc_reflow(void)
     if (s_hc_spacer) {
         lv_obj_set_pos(s_hc_spacer, s_hc_bounds.content_w - 1, s_hc_bounds.content_h - 1);
     }
-    int nx = muse_hc_clamp(s_hc_bounds.init_scroll_x + dx, 0, s_hc_bounds.max_scroll_x);
-    int ny = muse_hc_clamp(s_hc_bounds.init_scroll_y + dy, 0, s_hc_bounds.max_scroll_y);
-    lv_obj_scroll_to(s_hc_canvas, nx, ny, LV_ANIM_OFF);
+    int ny = muse_hc_clamp(old_sy, 0, s_hc_bounds.max_scroll_y);
+    lv_obj_scroll_to(s_hc_canvas, 0, ny, LV_ANIM_OFF);
 }
 
 static lv_obj_t *hc_create_icon(lv_obj_t *parent, muse_icon_t icon, const char *fallback_sym, int px)
@@ -4369,8 +4364,9 @@ static void build_home_honeycomb(lv_obj_t *tile)
     lv_obj_set_style_pad_all(c, 0, 0);
     lv_obj_add_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC |
                     LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLL_CHAIN_HOR | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
-    lv_obj_set_scroll_dir(c, LV_DIR_ALL);
+    /* Vertical scroll only; keep LVGL's default SCROLL_CHAIN_HOR (same as the
+     * list in page()) so horizontal swipes anywhere pass to the tileview. */
+    lv_obj_set_scroll_dir(c, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(c, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(c, hc_on_press, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(c, hc_on_scroll_begin, LV_EVENT_SCROLL_BEGIN, NULL);
@@ -4383,7 +4379,7 @@ static void build_home_honeycomb(lv_obj_t *tile)
     lv_obj_set_size(s_hc_spacer, 1, 1);
     lv_obj_remove_flag(s_hc_spacer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Centre-out priority order (mock v4 + conditional extras in outer slots). */
+    /* Row-wise 3/2 priority order (mock v4 palette + conditional extras). */
     s_home_sound = NULL;
     if (!screen_only()) {
         hc_bubble(MUSE_ICON_VOLUME_UP, LV_SYMBOL_VOLUME_MAX, MUSE_HC_COLOR_SOUND, "Sound",
@@ -5014,18 +5010,6 @@ bool muse_settings_ui_bench_point(const char *what, muse_touch_gesture_t *g)
 bool muse_settings_ui_in_subpage(void)
 {
     return s_current != s_home;
-}
-
-bool muse_settings_ui_edge_swipe_only(void)
-{
-    return s_hc_active && s_current == s_home;
-}
-
-void muse_settings_ui_set_canvas_scroll(bool enabled)
-{
-    if (s_hc_canvas) {
-        lv_obj_set_flag(s_hc_canvas, LV_OBJ_FLAG_SCROLLABLE, enabled);
-    }
 }
 
 #if CONFIG_MUSE_BOARD_WXM_WG1200

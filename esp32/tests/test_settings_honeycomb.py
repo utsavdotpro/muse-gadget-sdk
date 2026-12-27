@@ -1,7 +1,7 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 # Licensed under the Apache License, Version 2.0.
 
-"""Verify Wave Charm Settings home equal-bubble honeycomb (mock v4)."""
+"""Verify Wave Charm Settings home vertical-only 3/2 honeycomb."""
 
 import os
 import re
@@ -38,10 +38,10 @@ class SettingsHoneycombTest(unittest.TestCase):
             )
             subprocess.run([str(exe)], check=True)
 
-    def test_geometry_scaling_and_hex_symmetry(self):
+    def test_geometry_scaling_and_3_2_rows(self):
         self._run_c(r"""
 int main(void) {
-    /* Exact mock v4 geometry at 466 px. */
+    /* Exact geometry at 466 px. */
     muse_hc_geom_t g;
     muse_hc_geom_init(&g, 466, 466);
     assert(g.bubble_px == 119);
@@ -49,104 +49,92 @@ int main(void) {
     assert(g.pitch_y == 122);
     assert(g.pitch_x - g.bubble_px == 21);
     assert(g.icon_px == 54);
-    assert(g.icon_px >= 52 && g.icon_px <= 56);
-    assert(g.edge_swipe_px == 28);
+    assert(g.pad_y == 150);
 
     /* Proportional scaling for other round boards. */
-    muse_hc_geom_t g412, g360, g240;
-    muse_hc_geom_init(&g412, 412, 412);
-    assert(g412.bubble_px == 105);
-    assert(g412.pitch_x == 124);
-    assert(g412.pitch_y == 108);
-    assert(g412.icon_px == 48);
-    assert(g412.edge_swipe_px == 25);
+    const int sizes[] = { 466, 412, 360, 240 };
+    const int expect_b[] = { 119, 105, 92, 61 };
+    const int expect_px[] = { 140, 124, 108, 72 };
+    const int expect_py[] = { 122, 108, 94, 63 };
+    const int expect_ic[] = { 54, 48, 42, 28 };
+    const int expect_pad[] = { 150, 133, 116, 77 };
 
-    muse_hc_geom_init(&g360, 360, 360);
-    assert(g360.bubble_px == 92);
-    assert(g360.pitch_x == 108);
-    assert(g360.pitch_y == 94);
-    assert(g360.icon_px == 42);
-    assert(g360.edge_swipe_px == 22);
+    for (int s = 0; s < 4; s++) {
+        muse_hc_geom_t gs;
+        muse_hc_geom_init(&gs, sizes[s], sizes[s]);
+        assert(gs.bubble_px == expect_b[s]);
+        assert(gs.pitch_x == expect_px[s]);
+        assert(gs.pitch_y == expect_py[s]);
+        assert(gs.icon_px == expect_ic[s]);
+        assert(gs.pad_y == expect_pad[s]);
 
-    muse_hc_geom_init(&g240, 240, 240);
-    assert(g240.bubble_px == 61);
-    assert(g240.pitch_x == 72);
-    assert(g240.pitch_y == 63);
-    assert(g240.edge_swipe_px == 16); /* minimum floor */
+        double radius = sizes[s] / 2.0;
+        double br = gs.bubble_px / 2.0;
+        int half_b = gs.bubble_px / 2;
+        int ox = gs.screen_w / 2;
 
-    /* Slot 0 is dead centre. */
-    int x0, y0;
-    muse_hc_slot_pos(&g, 0, &x0, &y0);
-    assert(x0 == 0 && y0 == 0);
+        /* Alternating 3/2 rows fit fully inside screen width and panel circle radius. */
+        for (int i = 0; i < MUSE_HC_MAX_SLOTS; i++) {
+            int row, col, row_len, xi, yi;
+            muse_hc_slot_row_col(i, &row, &col, &row_len);
+            muse_hc_slot_pos(&gs, i, &xi, &yi);
 
-    /* All axial slots are unique and strictly follow x = pitch_x*(q + r/2), y = pitch_y*r. */
-    for (int i = 0; i < MUSE_HC_MAX_SLOTS; i++) {
-        int q = MUSE_HC_SLOTS[i].q;
-        int r = MUSE_HC_SLOTS[i].r;
-        int xi, yi;
-        muse_hc_slot_pos(&g, i, &xi, &yi);
-        assert(xi == (int)nearbyint(g.pitch_x * (q + 0.5 * r)));
-        assert(yi == g.pitch_y * r);
-        for (int j = i + 1; j < MUSE_HC_MAX_SLOTS; j++) {
-            assert(!(MUSE_HC_SLOTS[i].q == MUSE_HC_SLOTS[j].q &&
-                     MUSE_HC_SLOTS[i].r == MUSE_HC_SLOTS[j].r));
+            assert(row_len == ((row % 2 == 0) ? 3 : 2));
+            assert(yi == row * gs.pitch_y);
+            assert(fabs((double)xi) + br <= radius);
+            /* Pixel placement stays strictly within [0, screen_w]. */
+            int left = ox + xi - half_b;
+            int right = left + gs.bubble_px;
+            assert(left >= 0 && right <= gs.screen_w);
+
+            /* No two slots overlap or share coordinates. */
+            for (int j = i + 1; j < MUSE_HC_MAX_SLOTS; j++) {
+                int xj, yj;
+                muse_hc_slot_pos(&gs, j, &xj, &yj);
+                double d = hypot((double)(xi - xj), (double)(yi - yj));
+                assert(d >= gs.bubble_px + 1);
+            }
         }
     }
 
-    /* Ring 1 neighbours are equidistant (~140-140.7 px) and symmetric about origin. */
-    double min_d = 1e9, max_d = 0;
-    for (int i = 1; i <= 6; i++) {
+    /* Exact 466 px row coordinates for the 15 mock bubbles + extras. */
+    const int expected[15][2] = {
+        /* Row 0: [Sound, Display, Watch face] */
+        { -140,   0 }, {    0,   0 }, {  140,   0 },
+        /* Row 1: [Battery, Wi-Fi] */
+        {  -70, 122 }, {   70, 122 },
+        /* Row 2: [Bluetooth, Talk, Appearance] */
+        { -140, 244 }, {    0, 244 }, {  140, 244 },
+        /* Row 3: [Avatar, Passcode] */
+        {  -70, 366 }, {   70, 366 },
+        /* Row 4: [Muse, About, Power off] */
+        { -140, 488 }, {    0, 488 }, {  140, 488 },
+        /* Row 5: [Restart, Developer] */
+        {  -70, 610 }, {   70, 610 },
+    };
+    for (int i = 0; i < 15; i++) {
         int xi, yi;
         muse_hc_slot_pos(&g, i, &xi, &yi);
-        double d = hypot(xi, yi);
-        if (d < min_d) min_d = d;
-        if (d > max_d) max_d = d;
-        /* Opposite slot in ring 1 is exact negation. */
-        int opp = 1 + ((i - 1 + 3) % 6);
-        int xo, yo;
-        muse_hc_slot_pos(&g, opp, &xo, &yo);
-        assert(xo == -xi && yo == -yi);
+        assert(xi == expected[i][0]);
+        assert(yi == expected[i][1]);
     }
-    assert(min_d >= 139.9 && max_d <= 141.0);
-    assert(max_d - min_d < 1.0);
-
-    /* Ring 2 inner midpoints sit at ~243 px (peeking around 233 px radius), symmetric. */
-    for (int i = 7; i <= 12; i++) {
-        int xi, yi, xo, yo;
-        muse_hc_slot_pos(&g, i, &xi, &yi);
-        int opp = 7 + ((i - 7 + 3) % 6);
-        muse_hc_slot_pos(&g, opp, &xo, &yo);
-        assert(xo == -xi && yo == -yi);
-        double d = hypot(xi, yi);
-        assert(d >= 242.0 && d <= 245.0);
-    }
-
-    /* Ring 2 outer corners sit strictly outside ring 2 inner midpoints (~280-282 px). */
-    for (int i = 13; i <= 18; i++) {
-        int xi, yi, xo, yo;
-        muse_hc_slot_pos(&g, i, &xi, &yi);
-        int opp = 13 + ((i - 13 + 3) % 6);
-        muse_hc_slot_pos(&g, opp, &xo, &yo);
-        assert(xo == -xi && yo == -yi);
-        double d = hypot(xi, yi);
-        assert(d >= 279.0 && d <= 282.0);
-    }
-
-    /* Centre-out hex ring monotonicity across the entire slot table. */
-    int prev_ring = 0;
-    for (int i = 0; i < MUSE_HC_MAX_SLOTS; i++) {
-        int q = MUSE_HC_SLOTS[i].q;
-        int r = MUSE_HC_SLOTS[i].r;
-        int s = -q - r;
-        int ring = (abs(q) + abs(r) + abs(s)) / 2;
-        assert(ring >= prev_ring);
-        prev_ring = ring;
+    /* Extras continue 3/2 pattern starting at row 6 (y = 732). */
+    const int extras[7][2] = {
+        { -140, 732 }, {    0, 732 }, {  140, 732 },
+        {  -70, 854 }, {   70, 854 },
+        { -140, 976 }, {    0, 976 },
+    };
+    for (int i = 0; i < 7; i++) {
+        int xi, yi;
+        muse_hc_slot_pos(&g, 15 + i, &xi, &yi);
+        assert(xi == extras[i][0]);
+        assert(yi == extras[i][1]);
     }
     return 0;
 }
 """)
 
-    def test_reflow_and_bounds(self):
+    def test_reflow_and_vertical_reachability(self):
         self._run_c(r"""
 static void assert_no_holes(const int *slots, int count, int expected_vis) {
     int seen[MUSE_HC_MAX_SLOTS] = {0};
@@ -167,109 +155,113 @@ static void assert_no_holes(const int *slots, int count, int expected_vis) {
 
 int main(void) {
     /* Indices: 0=Sound, 1=Display, 2=Watch face, 3=Battery, 4=Wi-Fi, 5=Bluetooth,
-     * 6=Talk, 7=Avatar, 8=Muse, 9=About, 10=Power off, 11=Restart, 12=Developer,
-     * 13=Chat, 14=Run apps, 15=Apps */
-    enum { N = 16 };
+     * 6=Talk, 7=Appearance, 8=Avatar, 9=Passcode, 10=Muse, 11=About, 12=Power off,
+     * 13=Restart, 14=Developer, 15=Live call, 16=Chat, 17=Run apps, 18=Apps */
+    enum { N = 19 };
     bool vis[N];
     int slots[N];
 
-    /* Initial pam-puck-like visibility: Watch face, Developer, Apps hidden. */
     for (int i = 0; i < N; i++) vis[i] = true;
     vis[2] = false;  /* Watch face */
-    vis[12] = false; /* Developer */
-    vis[15] = false; /* Apps */
+    vis[14] = false; /* Developer */
+    vis[18] = false; /* Apps */
     int n1 = muse_hc_assign_slots(vis, N, slots);
-    assert(n1 == 13);
-    assert_no_holes(slots, N, 13);
-    assert(slots[0] == 0);  /* Sound at centre */
-    assert(slots[1] == 1);  /* Display */
-    assert(slots[2] == -1); /* Watch face hidden */
-    assert(slots[3] == 2);  /* Battery fills slot 2 immediately */
+    assert(n1 == 16);
+    assert_no_holes(slots, N, 16);
+    assert(slots[0] == 0);
+    assert(slots[1] == 1);
+    assert(slots[2] == -1);
+    assert(slots[3] == 2); /* Battery fills row 0 col 2 */
 
-    /* Developer turns on -> slots stay packed with no hole (only Watch face is hidden before it). */
-    vis[12] = true;
+    /* Developer enabled -> packed with no holes. */
+    vis[14] = true;
     int n2 = muse_hc_assign_slots(vis, N, slots);
-    assert(n2 == 14);
-    assert_no_holes(slots, N, 14);
-    assert(slots[12] == 11);
-    assert(slots[13] == 12);
+    assert(n2 == 17);
+    assert_no_holes(slots, N, 17);
+    assert(slots[14] == 13);
 
-    /* Watch face becomes available -> inserts at slot 2, shifts outer items cleanly. */
+    /* Watch face becomes available -> inserts at slot 2, shifts rest cleanly. */
     vis[2] = true;
     int n3 = muse_hc_assign_slots(vis, N, slots);
-    assert(n3 == 15);
-    assert_no_holes(slots, N, 15);
+    assert(n3 == 18);
+    assert_no_holes(slots, N, 18);
     assert(slots[2] == 2);
     assert(slots[3] == 3);
 
-    /* Run apps turned on -> Apps bubble appears in contiguous outer slot. */
-    vis[15] = true;
+    /* Run apps -> Apps appears contiguously. */
+    vis[18] = true;
     int n4 = muse_hc_assign_slots(vis, N, slots);
-    assert(n4 == 16);
-    assert_no_holes(slots, N, 16);
-    assert(slots[15] == 15);
+    assert(n4 == 19);
+    assert_no_holes(slots, N, 19);
+    assert(slots[18] == 18);
 
-    /* Bounds guarantee Sound starts dead centre and no extreme empties the screen. */
-    muse_hc_geom_t g;
-    muse_hc_geom_init(&g, 466, 466);
-    for (int vis_n = 1; vis_n <= MUSE_HC_MAX_SLOTS; vis_n++) {
-        muse_hc_bounds_t b;
-        muse_hc_compute_bounds(&g, vis_n, &b);
-        assert(b.content_w >= g.screen_w);
-        assert(b.content_h >= g.screen_h);
-        /* Sound (0, 0) starts at screen centre (233, 233). */
-        assert(b.origin_x - b.init_scroll_x == g.screen_w / 2);
-        assert(b.origin_y - b.init_scroll_y == g.screen_h / 2);
+    /* Vertical-only bounds across all panel sizes and item counts. */
+    const int sizes[] = { 466, 412, 360, 240 };
+    for (int s = 0; s < 4; s++) {
+        muse_hc_geom_t g;
+        muse_hc_geom_init(&g, sizes[s], sizes[s]);
+        double R = sizes[s] / 2.0;
+        double br = g.bubble_px / 2.0;
 
-        /* At every scroll extreme (0, max), at least one bubble stays visible inside screen. */
-        int extremes[4][2] = {
-            { 0, 0 },
-            { b.max_scroll_x, 0 },
-            { 0, b.max_scroll_y },
-            { b.max_scroll_x, b.max_scroll_y },
-        };
-        int half_b = g.bubble_px / 2;
-        for (int e = 0; e < 4; e++) {
-            int sx = extremes[e][0], sy = extremes[e][1];
-            bool any_visible = false;
+        for (int vis_n = 1; vis_n <= MUSE_HC_MAX_SLOTS; vis_n++) {
+            muse_hc_bounds_t b;
+            muse_hc_compute_bounds(&g, vis_n, &b);
+
+            /* Canvas width == screen width; zero horizontal scroll; starts at top (0, 0). */
+            assert(b.content_w == g.screen_w);
+            assert(b.max_scroll_x == 0);
+            assert(b.init_scroll_x == 0);
+            assert(b.init_scroll_y == 0);
+            assert(b.content_h >= g.screen_h);
+            assert(b.max_scroll_y == b.content_h - g.screen_h);
+
+            /* At scroll_y = 0, every bubble in the FIRST row sits fully inside the circle. */
+            int first_row_n = vis_n < 3 ? vis_n : 3;
+            for (int i = 0; i < first_row_n; i++) {
+                int cx, cy;
+                muse_hc_slot_pos(&g, i, &cx, &cy);
+                double dx = cx;
+                double dy = (b.origin_y + cy - 0) - R;
+                assert(hypot(dx, dy) + br <= R);
+            }
+
+            /* At scroll_y = max_scroll_y, every bubble in the LAST row sits fully inside the circle. */
+            int last_row, last_col, last_len;
+            muse_hc_slot_row_col(vis_n - 1, &last_row, &last_col, &last_len);
+            for (int i = 0; i < vis_n; i++) {
+                int r, c, rl;
+                muse_hc_slot_row_col(i, &r, &c, &rl);
+                if (r == last_row) {
+                    int cx, cy;
+                    muse_hc_slot_pos(&g, i, &cx, &cy);
+                    double dx = cx;
+                    double dy = (b.origin_y + cy - b.max_scroll_y) - R;
+                    assert(hypot(dx, dy) + br <= R);
+                }
+            }
+
+            /* Every bubble centre can be scrolled fully inside the panel circle at some y in [0, max_scroll_y]. */
             for (int i = 0; i < vis_n; i++) {
                 int cx, cy;
                 muse_hc_slot_pos(&g, i, &cx, &cy);
-                int scr_x = b.origin_x + cx - sx;
-                int scr_y = b.origin_y + cy - sy;
-                if (scr_x + half_b > 0 && scr_x - half_b < g.screen_w &&
-                    scr_y + half_b > 0 && scr_y - half_b < g.screen_h) {
-                    any_visible = true;
-                    break;
-                }
+                int target_sy = b.origin_y + cy - (int)R;
+                int sy = muse_hc_clamp(target_sy, 0, b.max_scroll_y);
+                double dx = cx;
+                double dy = (b.origin_y + cy - sy) - R;
+                assert(hypot(dx, dy) + br <= R);
             }
-            assert(any_visible);
         }
     }
     return 0;
 }
 """)
 
-    def test_round_gating_edge_swipe_and_tap_suppression(self):
+    def test_round_gating_and_tap_suppression(self):
         self._run_c(r"""
 int main(void) {
     /* Round-only gating. */
     assert(muse_hc_enabled_for_board(true));
     assert(!muse_hc_enabled_for_board(false));
-
-    /* Edge-swipe gate: outer 28 px at 466, scaled with 16 px minimum. */
-    assert(muse_hc_is_edge_touch(0, 466));
-    assert(muse_hc_is_edge_touch(14, 466));
-    assert(muse_hc_is_edge_touch(28, 466));
-    assert(!muse_hc_is_edge_touch(29, 466));
-    assert(!muse_hc_is_edge_touch(233, 466));
-    assert(!muse_hc_is_edge_touch(-1, 466));
-
-    assert(muse_hc_is_edge_touch(22, 360));
-    assert(!muse_hc_is_edge_touch(23, 360));
-
-    assert(muse_hc_is_edge_touch(16, 240));
-    assert(!muse_hc_is_edge_touch(17, 240));
 
     /* Tap vs drag suppression. */
     assert(muse_hc_tap_allowed(100, 100, 100, 100, false));
@@ -284,6 +276,9 @@ int main(void) {
 
     def test_colors_config_and_wiring(self):
         hc = HC_HEADER.read_text()
+        self.assertNotIn("edge_swipe", hc)
+        self.assertNotIn("is_edge_touch", hc)
+
         expected_colors = {
             "SOUND": "0x7c3aed",
             "DISPLAY": "0xf59e0b",
@@ -313,24 +308,44 @@ int main(void) {
 
         settings_ui = (ROOT / "components/muse/muse_settings_ui.c").read_text()
         self.assertIn("if (muse_hc_enabled_for_board(muse_board->round))", settings_ui)
-        self.assertIn("LV_OBJ_FLAG_SCROLL_CHAIN_HOR | LV_OBJ_FLAG_SCROLL_CHAIN_VER", settings_ui)
-        self.assertIn("LV_DIR_ALL", settings_ui)
+        self.assertIn("lv_obj_set_scroll_dir(c, LV_DIR_VER);", settings_ui)
+        self.assertNotIn("LV_DIR_ALL", settings_ui)
+        self.assertNotIn("LV_OBJ_FLAG_SCROLL_CHAIN_HOR", settings_ui.split("build_home_honeycomb(")[1].split("build_home(")[0].replace("SCROLL_CHAIN_HOR (", ""))
+        self.assertNotIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLL_CHAIN_HOR", settings_ui)
         self.assertIn("lv_obj_set_style_text_opa(sub, 217, 0);", settings_ui)
         self.assertIn("on_power_row", settings_ui)
         self.assertIn("on_restart_row", settings_ui)
         self.assertIn("hc_reflow();", settings_ui)
-        self.assertIn("bool muse_settings_ui_edge_swipe_only(void)", settings_ui)
-        self.assertIn("void muse_settings_ui_set_canvas_scroll(bool enabled)", settings_ui)
+        self.assertNotIn("muse_settings_ui_edge_swipe_only", settings_ui)
+        self.assertNotIn("muse_settings_ui_set_canvas_scroll", settings_ui)
         # Honeycomb home has no "Settings" title header (list path keeps page(tile, "Settings", ...)).
         hc_fn = settings_ui[
             settings_ui.index("static void build_home_honeycomb("):settings_ui.index("static void build_home(")
         ]
         self.assertNotIn('"Settings"', hc_fn)
 
+        # Verify row-wise item priority order matches the 3/2 spec.
+        titles = re.findall(r'hc_bubble\([^,]+,\s*[^,]+,\s*[^,]+,\s*"([^"]+)"', hc_fn)
+        self.assertEqual(titles, [
+            "Sound", "Display", "Watch face",
+            "Battery", "Wi-Fi",
+            "Bluetooth", "Talk", "Appearance",
+            "Avatar", "Passcode",
+            "Muse", "About", "Power off",
+            "Restart", "Developer",
+            "Live call", "Chat", "Run apps", "Apps", "Phone camera", "Weather", "WeatherXM",
+        ])
+
+        settings_h = (ROOT / "components/muse/muse_settings_ui.h").read_text()
+        self.assertNotIn("muse_settings_ui_edge_swipe_only", settings_h)
+        self.assertNotIn("muse_settings_ui_set_canvas_scroll", settings_h)
+
         muse_ui = (ROOT / "components/muse/muse_ui.c").read_text()
-        self.assertIn("muse_settings_ui_edge_swipe_only()", muse_ui)
-        self.assertIn("muse_hc_is_edge_touch(p.x, s_h)", muse_ui)
-        self.assertIn("muse_settings_ui_set_canvas_scroll(!s_edge_swipe_armed);", muse_ui)
+        self.assertNotIn("muse_settings_ui_edge_swipe_only", muse_ui)
+        self.assertNotIn("muse_settings_ui_set_canvas_scroll", muse_ui)
+        self.assertNotIn("s_edge_swipe_armed", muse_ui)
+        self.assertNotIn("muse_hc_is_edge_touch", muse_ui)
+        self.assertIn("s_swipe_enabled = (!page || !subpage) && !muse_home_holding() && !call && !locked;", muse_ui)
 
         gen_hdr = (ROOT / "components/muse/muse_icons_honeycomb_gen.h").read_text()
         self.assertIn("gen_ui_assets.py --honeycomb-icons", gen_hdr)
