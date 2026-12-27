@@ -17,6 +17,7 @@
 #include "../../components/muse/muse_ui.c"
 
 static muse_avatar_source_t selected;
+static bool image_available = true;
 static uint16_t pixels[16] = {0xf800, 0x07e0, 0x001f, 0xffff};
 static muse_avatar_image_t personal = {.data={pixels,4,4},.revision=1};
 static unsigned refs;
@@ -24,7 +25,7 @@ void muse_avatar_start(void) {}
 muse_avatar_source_t muse_avatar_source(void) { return selected; }
 void muse_avatar_select(muse_avatar_source_t source) { selected = source; }
 const muse_avatar_image_t *muse_avatar_acquire(void) {
-    if (selected != MUSE_AVATAR_PERSONAL) return NULL;
+    if (selected != MUSE_AVATAR_PERSONAL || !image_available) return NULL;
     refs++; return &personal;
 }
 void muse_avatar_release(const muse_avatar_image_t *image) { if(image) { assert(image == &personal && refs); refs--; } }
@@ -40,9 +41,27 @@ static void touch(int x,int y,bool pressed) {
 }
 int main(void) {
     sim_time_reset(); sim_services_reset(); lv_init(); muse_state_init();
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    selected=MUSE_AVATAR_PERSONAL;image_available=false;
+#endif
     muse_board=sim_board_get(); assert(muse_ui_start()==ESP_OK);
     muse_state_set_asleep(false); muse_state_set_mode(MUSE_MODE_IDLE);
     lv_indev_set_read_cb(s_indev,read_touch);lv_obj_update_layout(lv_screen_active());
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    assert(lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    frame_tick(NULL);assert(!s_avatar_visible && lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    face_bg_visibility();assert(lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    lv_image_decoder_dsc_t missing={.header=s_muse_src.header};
+    assert(muse_dec_open(NULL,&missing)==LV_RESULT_OK);
+    lv_area_t missing_full={0,0,s_canvas_px-1,s_canvas_px-1},missing_area={.y1=LV_COORD_MIN};
+    assert(muse_dec_get_area(NULL,&missing,&missing_full,&missing_area)==LV_RESULT_OK);
+    const lv_draw_buf_t *blank=missing.decoded;
+    for (size_t i=0;i<blank->header.stride*blank->header.h;i++) assert(!((uint8_t *)blank->data)[i]);
+    muse_dec_close(NULL,&missing);
+    image_available=true;frame_tick(NULL);
+    assert(s_avatar_visible && !lv_obj_has_flag(s_canvas,LV_OBJ_FLAG_HIDDEN));
+    muse_avatar_select(MUSE_AVATAR_BUILTIN);
+#endif
     frame_tick(NULL); assert(!s_avatar_visible && !refs);
     muse_avatar_select(MUSE_AVATAR_PERSONAL);
     frame_tick(NULL); assert(s_avatar_visible && s_avatar_revision==1 && !refs);

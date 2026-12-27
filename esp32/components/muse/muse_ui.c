@@ -777,6 +777,9 @@ static uint16_t *s_face_bg_buf;
 #define FACE_BG_NONE ((uintptr_t)1)
 static atomic_uintptr_t s_face_bg_next;
 static bool s_face_bg_reply;   /* a reply's page holds the face: Pixel Muse and plain black for it */
+#if CONFIG_MUSE_AVATAR_SYNC
+static bool s_avatar_visible;
+#endif
 
 /* The avatar face is drawn now (LVGL task). */
 static bool face_bg_up(void)
@@ -791,7 +794,12 @@ static void face_bg_visibility(void)
     }
     bool up = face_bg_up();
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN,
+                    up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible));
+#else
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
+#endif
 }
 
 static float s_level;
@@ -924,7 +932,6 @@ static muse_avatar_transform_t s_avatar_transform={1000,1000,0,MUSE_AVATAR_BILIN
 static float s_avatar_reaction_start=-10.0f,s_avatar_last_happy;
 static uint32_t s_avatar_happy_seq;
 static uint32_t s_avatar_revision;
-static bool s_avatar_visible;
 #endif
 static uint16_t *s_cells;       /* each cell's colour as last invalidated */
 static uint16_t *s_cell_row;    /* one screen row of Muse */
@@ -1158,9 +1165,17 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
         }
 #endif
     }
-    if (!personal)
+    if (!personal) {
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+        if (muse_avatar_source() == MUSE_AVATAR_PERSONAL)
+            memset(buf->data, 0, buf->header.stride * buf->header.h);
+        else
 #endif
-        muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+            muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+    }
+#else
+    muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+#endif
     area->x1 = full->x1;
     area->x2 = full->x2;
     area->y1 = y1;
@@ -2902,6 +2917,9 @@ static void build_screen(void)
     s_canvas = lv_image_create(face);
     lv_image_set_src(s_canvas, &s_muse_src);
     lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, s_big_y);
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+#endif
     s_muse_y = s_big_y;
     lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_canvas, on_canvas_clicked, LV_EVENT_CLICKED, NULL);
@@ -5278,6 +5296,12 @@ static void frame_tick_body(void)
     muse_avatar_motion_tick(&pose);
 #endif
     const muse_avatar_image_t *personal = display_personal_avatar();
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    if (!personal && muse_avatar_source() == MUSE_AVATAR_PERSONAL)
+        lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+#endif
     if (personal) {
 #if CONFIG_MUSE_AVATAR_ANIMATIONS
         /* End the procedural speaking state when personal idle resumes, so
