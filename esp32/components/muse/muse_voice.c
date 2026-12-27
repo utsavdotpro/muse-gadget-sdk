@@ -682,9 +682,12 @@ static size_t s_rec_n, s_sent;
 #define REC_INITIAL_FRAMES (MUSE_AUDIO_RATE * 2)
 #define REC_FALLBACK_FRAMES (MUSE_AUDIO_RATE * 15)
 #define REC_PSRAM_RESERVE (512 * 1024)
+_Static_assert(REC_FALLBACK_FRAMES % MUSE_AUDIO_CHUNK == 0, "note segment must hold whole audio chunks");
 static size_t s_rec_capacity;
 static int16_t *s_growing_rec;
 static size_t s_growing_capacity, s_copied_frames;
+static int16_t *s_rec_extra;
+static bool s_extra_reported;
 
 static bool grow_rec(size_t frames)
 {
@@ -723,6 +726,40 @@ static bool grow_rec(size_t frames)
     s_rec_capacity = s_growing_capacity;
     return true;
 }
+
+static bool reserve_rec_extra(void)
+{
+    size_t bytes = REC_FALLBACK_FRAMES * sizeof(*s_rec_extra);
+    if (s_rec_extra || muse_avatar_motion_playing()) return false;
+    size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    if (free_bytes < bytes + REC_PSRAM_RESERVE || largest < bytes) {
+        muse_avatar_motion_drop_frame();
+        free_bytes = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    }
+    if (free_bytes < bytes + REC_PSRAM_RESERVE || largest < bytes) {
+        if (!s_extra_reported) {
+            ESP_LOGW(TAG, "second note buffer waiting: %u free, largest %u",
+                     (unsigned)free_bytes, (unsigned)largest);
+            s_extra_reported = true;
+        }
+        return false;
+    }
+    int64_t started = esp_timer_get_time();
+    s_rec_extra = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_rec_extra) return false;
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < REC_PSRAM_RESERVE) {
+        free(s_rec_extra);
+        s_rec_extra = NULL;
+        return false;
+    }
+    s_rec_capacity = MAX_FRAMES;
+    ESP_LOGI(TAG, "note buffer: allocated second %u frames in %lld us, free PSRAM %u",
+             (unsigned)REC_FALLBACK_FRAMES, (long long)(esp_timer_get_time() - started),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return true;
+}
 #endif
 static bool s_live = true;
 static bool s_fail_caption;   /* the idle caption is a failed turn's */
@@ -731,11 +768,24 @@ static bool s_tried;     /* it went to Muse */
 
 typedef struct {
     int16_t *pcm;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    int16_t *extra;
+#endif
     size_t frames;
     int64_t at_us;   /* when it was recorded */
     int tries;
     unsigned owner;  /* s_notes_owner when its recording began */
 } held_note_t;
+
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+#define NOTE_SPLIT REC_FALLBACK_FRAMES
+#define NOTE_REC_EXTRA s_rec_extra
+#define NOTE_HELD_EXTRA(h) ((h)->extra)
+#else
+#define NOTE_SPLIT SIZE_MAX
+#define NOTE_REC_EXTRA NULL
+#define NOTE_HELD_EXTRA(h) NULL
+#endif
 
 static int s_held_count;
 /* Advanced by an owner change (muse_voice_notes_forget): a saved note of an earlier one never goes. */
@@ -1209,7 +1259,19 @@ static void feed_live(void)
         s_live = false;
     }
     if (s_live && s_sent < s_rec_n) {
-        s_sent += muse_chat_turn_audio_wait(s_rec + s_sent, s_rec_n - s_sent, 0);
+        const int16_t *pcm;
+        size_t frames = s_rec_n - s_sent;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        if (s_sent >= REC_FALLBACK_FRAMES) {
+            pcm = s_rec_extra + (s_sent - REC_FALLBACK_FRAMES);
+        } else {
+            pcm = s_rec + s_sent;
+            if (frames > REC_FALLBACK_FRAMES - s_sent) frames = REC_FALLBACK_FRAMES - s_sent;
+        }
+#else
+        pcm = s_rec + s_sent;
+#endif
+        s_sent += muse_chat_turn_audio_wait(pcm, frames, 0);
     }
 #endif
 }
@@ -1245,7 +1307,17 @@ static void take(rec_stats_t *st, const int16_t *pcm)
         }
         return;
     }
-    memcpy(s_rec + s_rec_n, pcm, MUSE_AUDIO_CHUNK * sizeof(int16_t));
+    int16_t *dest;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    if (s_rec_n >= REC_FALLBACK_FRAMES) {
+        dest = s_rec_extra + (s_rec_n - REC_FALLBACK_FRAMES);
+    } else {
+        dest = s_rec + s_rec_n;
+    }
+#else
+    dest = s_rec + s_rec_n;
+#endif
+    memcpy(dest, pcm, MUSE_AUDIO_CHUNK * sizeof(int16_t));
     s_rec_n += MUSE_AUDIO_CHUNK;
     feed_live();
 }
@@ -1368,11 +1440,12 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
         if (s_rec && !released && s_rec_capacity < MAX_FRAMES &&
             (s_growing_rec || esp_timer_get_time() >= next_grow ||
              (s_rec_capacity == REC_INITIAL_FRAMES && n >= MUSE_AUDIO_RATE))) {
-            (void)grow_rec(MAX_FRAMES);
-            next_grow = esp_timer_get_time() + 200000;
-            if (!s_growing_rec && s_rec_capacity == REC_INITIAL_FRAMES && n >= MUSE_AUDIO_RATE) {
+            if (s_rec_capacity == REC_INITIAL_FRAMES) {
                 (void)grow_rec(REC_FALLBACK_FRAMES);
+            } else {
+                (void)reserve_rec_extra();
             }
+            next_grow = esp_timer_get_time() + 200000;
             stop_at = s_rec_capacity;
         }
 #endif
@@ -1448,6 +1521,10 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
         s_live = false;
         free(s_rec);
         s_rec = NULL;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        free(s_rec_extra);
+        s_rec_extra = NULL;
+#endif
         muse_state_set_level(0);
         muse_mic_ring_set(false);
         if (!released) muse_wakeword_turn_ended();
@@ -1463,6 +1540,8 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
             s_live = false;
             free(s_rec);
             s_rec = NULL;
+            free(s_rec_extra);
+            s_rec_extra = NULL;
             muse_mic_ring_set(false);
             muse_state_set_level(0);
             strlcpy(why, "Not enough memory to record", cap);
@@ -1964,6 +2043,10 @@ static void drop_rec(void)
 {
     free(s_rec);
     s_rec = NULL;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    free(s_rec_extra);
+    s_rec_extra = NULL;
+#endif
 }
 
 #if HOLD_NOTES
@@ -2004,6 +2087,9 @@ static void back_off(void)
 static void drop_oldest(void)
 {
     free(s_held[0].pcm);
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    free(s_held[0].extra);
+#endif
     s_held_count--;
     memmove(s_held, s_held + 1, s_held_count * sizeof(s_held[0]));
     if (!s_held_count) {
@@ -2069,15 +2155,33 @@ static void hold_rec(bool tried)
         too_short("Hold to talk");
         return;
     }
-    int16_t *pcm = heap_caps_realloc(s_rec, s_rec_n * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t first_frames = s_rec_n;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    if (first_frames > REC_FALLBACK_FRAMES) first_frames = REC_FALLBACK_FRAMES;
+    if (s_rec_n <= REC_FALLBACK_FRAMES) {
+        free(s_rec_extra);
+        s_rec_extra = NULL;
+    } else {
+        int16_t *extra = heap_caps_realloc(s_rec_extra, (s_rec_n - REC_FALLBACK_FRAMES) * sizeof(int16_t),
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (extra) s_rec_extra = extra;
+    }
+#endif
+    int16_t *pcm = heap_caps_realloc(s_rec, first_frames * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_held[s_held_count++] = (held_note_t){
         .pcm = pcm ? pcm : s_rec,
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+        .extra = s_rec_extra,
+#endif
         .frames = s_rec_n,
         .at_us = esp_timer_get_time(),
         .tries = tried,
         .owner = s_rec_owner,
     };
     s_rec = NULL;
+#if CONFIG_MUSE_LONG_VOICE_NOTE
+    s_rec_extra = NULL;
+#endif
     if (tried) {
         back_off();
     }
@@ -2097,7 +2201,8 @@ typedef enum {
  * since the note began (`owner`, muse_voice_notes_forget()): none of it goes
  * to the next account.
  */
-static feed_t feed_rest(const int16_t *pcm, size_t frames, size_t *sent, bool yield, bool wake_owned, unsigned owner)
+static feed_t feed_rest(const int16_t *pcm, const int16_t *extra, size_t split, size_t frames, size_t *sent,
+                        bool yield, bool wake_owned, unsigned owner)
 {
     char text[96];
     int64_t moved = esp_timer_get_time();
@@ -2121,7 +2226,10 @@ static feed_t feed_rest(const int16_t *pcm, size_t frames, size_t *sent, bool yi
         if (yield && press_waiting()) {
             return FEED_PRESSED;
         }
-        size_t n = muse_chat_turn_audio_wait(pcm + *sent, frames - *sent, 100);
+        const int16_t *part = *sent < split ? pcm + *sent : extra + (*sent - split);
+        size_t left = *sent < split ? split - *sent : frames - *sent;
+        if (left > frames - *sent) left = frames - *sent;
+        size_t n = muse_chat_turn_audio_wait(part, left, 100);
         *sent += n;
         int64_t now = esp_timer_get_time();
         if (n) {
@@ -2180,7 +2288,7 @@ static bool send_held(bool asleep)
              h->tries + 1);
     muse_chat_turn_begin();
     size_t sent = 0;
-    feed_t fed = feed_rest(h->pcm, h->frames, &sent, true, false, h->owner);
+    feed_t fed = feed_rest(h->pcm, NOTE_HELD_EXTRA(h), NOTE_SPLIT, h->frames, &sent, true, false, h->owner);
     muse_chat_ev_t landed = fed == FED ? wait_landed() : MUSE_CHAT_EV_NONE;
     if (landed == MUSE_CHAT_EV_NONE) {
         muse_chat_turn_cancel();
@@ -2237,7 +2345,7 @@ static bool send_held(bool quiet)
     }
     muse_chat_turn_begin();
     size_t sent = 0;
-    feed_t fed = feed_rest(h->pcm, h->frames, &sent, true, false, h->owner);
+    feed_t fed = feed_rest(h->pcm, NOTE_HELD_EXTRA(h), NOTE_SPLIT, h->frames, &sent, true, false, h->owner);
     bool delivered = false, interrupted = false;
     if (fed == FED && quiet) {
         delivered = wait_landed() != MUSE_CHAT_EV_NONE;
@@ -2347,7 +2455,7 @@ static bool finish_note(void)
             /* Muse is behind (still connecting, say): the rest from the kept note. */
             muse_state_set_mode(MUSE_MODE_THINKING);
             muse_state_set_caption("Sending voice note");
-            fed = feed_rest(s_rec, s_rec_n, &s_sent, false, true, s_rec_owner) == FED;
+            fed = feed_rest(s_rec, NOTE_REC_EXTRA, NOTE_SPLIT, s_rec_n, &s_sent, false, true, s_rec_owner) == FED;
             if (!fed) {
                 muse_chat_turn_cancel();
             }
@@ -2407,6 +2515,7 @@ static bool can_record(void)
     s_rec_owner = atomic_load(&s_notes_owner);   /* the owner this recording is for */
 #if CONFIG_MUSE_LONG_VOICE_NOTE
     s_rec_capacity = REC_INITIAL_FRAMES;
+    s_extra_reported = false;
     s_rec = heap_caps_malloc(s_rec_capacity * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
     s_rec = heap_caps_malloc(MAX_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
