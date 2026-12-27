@@ -273,7 +273,9 @@ const char *muse_voice_where(uint32_t *ms)
     return at;
 }
 
-#if CONFIG_MUSE_LONG_VOICE_NOTE
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+#define MAX_SECS 300
+#elif CONFIG_MUSE_LONG_VOICE_NOTE
 #define MAX_SECS 30
 #else
 #define MAX_SECS 15
@@ -1250,6 +1252,20 @@ static bool rec_owner_current(void)
 #endif
 }
 
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+static bool s_stream_failed;
+
+static void stream_chunk(const int16_t *pcm)
+{
+    if (!s_live || !muse_chat_ready() || !rec_owner_current() ||
+        muse_chat_turn_audio_wait(pcm, MUSE_AUDIO_CHUNK, 0) != MUSE_AUDIO_CHUNK) {
+        if (s_live) muse_chat_turn_cancel();
+        s_live = false;
+        s_stream_failed = true;
+    }
+}
+#endif
+
 /* Gives Muse what it has room for of the note being recorded. */
 static void feed_live(void)
 {
@@ -1281,6 +1297,9 @@ static void go_live(void)
 {
     if (hands_free_off()) return;
     muse_chat_turn_begin();
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+    muse_chat_turn_guard(rec_owner_current);
+#endif
     /* A hands-free note goes up only while listening is on (or a finger has
      * taken it over): turned off, the session sends no more of it, even once
      * its end is queued. */
@@ -1302,9 +1321,13 @@ static void take(rec_stats_t *st, const int16_t *pcm)
     if (hands_free_off()) return;
     keep(st, pcm, MUSE_AUDIO_CHUNK);
     if (!s_rec) {
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+        stream_chunk(pcm);
+#else
         if (s_live) {
             muse_chat_turn_audio(pcm, MUSE_AUDIO_CHUNK);
         }
+#endif
         return;
     }
     int16_t *dest;
@@ -1374,6 +1397,9 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
 #endif
     s_rec_n = s_sent = 0;
     s_live = s_tried = false;
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+    s_stream_failed = false;
+#endif
     if (!s_rec || (muse_chat_ready() && !s_held_count)) {
         go_live();
     }
@@ -1431,11 +1457,17 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
     size_t at_release = 0;
     size_t stop_at = MAX_FRAMES;
 #if CONFIG_MUSE_LONG_VOICE_NOTE
+#if !CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
     stop_at = s_rec ? s_rec_capacity : REC_FALLBACK_FRAMES;
+#endif
     int64_t next_grow = 0;
 #endif
     uint32_t note = note_now();   /* a toggled note: muse_voice_note_stop() stops this one */
-    while (n + MUSE_AUDIO_CHUNK <= stop_at && !hands_free_off()) {
+    while (n + MUSE_AUDIO_CHUNK <= stop_at && !hands_free_off()
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+           && !s_stream_failed && ok
+#endif
+    ) {
 #if CONFIG_MUSE_LONG_VOICE_NOTE
         if (s_rec && !released && s_rec_capacity < MAX_FRAMES &&
             (s_growing_rec || esp_timer_get_time() >= next_grow ||
@@ -1451,6 +1483,12 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
 #endif
         if (muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK) != ESP_OK) {
             s_capture_failed = !released;
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+            if (s_live) muse_chat_turn_cancel();
+            s_live = false;
+            ok = false;
+            strlcpy(why, "Microphone error; note not saved", cap);
+#endif
             break;
         }
         muse_state_set_level(muse_audio_level(s_chunk, MUSE_AUDIO_CHUNK));
@@ -1497,7 +1535,11 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
             } else
 #endif
             /* The format is the caption's own text, for its translation (muse_lang.c). */
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+            muse_state_set_caption("Streaming %.1fs - no retry", (double)n / MUSE_AUDIO_RATE);
+#else
             muse_state_set_caption(s_live ? " %.1fs" : "Recording %.1fs", (double)n / MUSE_AUDIO_RATE);
+#endif
         }
         /*
          * Capture runs 60-80 ms behind real time and people let go on their
@@ -1551,6 +1593,14 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
     }
 #endif
     take_pre(&st, s_pre_fill);   /* a low-memory board's pre-roll not yet sent (a read failed) */
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+    if (s_stream_failed || !rec_owner_current() || !muse_chat_ready()) {
+        if (s_live) muse_chat_turn_cancel();
+        s_live = false;
+        ok = false;
+        strlcpy(why, "Stream failed; note not saved", cap);
+    }
+#endif
     muse_mic_ring_set(false);
     muse_state_set_level(0);
 #if CONFIG_MUSE_WAKEWORD_ENABLE
@@ -2437,6 +2487,14 @@ static bool held_due(void) { return false; }   /* no saved notes here: none come
 static bool finish_note(void)
 {
     bool delivered;
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+    if (!s_live || !rec_owner_current() || !muse_chat_ready()) {
+        if (s_live) muse_chat_turn_cancel();
+        s_live = false;
+        go_idle("Stream failed; note not saved");
+        return false;
+    }
+#endif
 #if CONFIG_MUSE_PHOTO_NOTES
     if (s_live) {
         muse_photo_note_wait();   /* the press's photo goes up with the note's end */
@@ -2513,16 +2571,24 @@ static bool can_record(void)
         s_next_send_us = 0;   /* the saved ones go first, right after */
     }
     s_rec_owner = atomic_load(&s_notes_owner);   /* the owner this recording is for */
-#if CONFIG_MUSE_LONG_VOICE_NOTE
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+    if (!ready || s_held_count) {
+        go_idle(s_held_count ? "Notes still waiting to send" : not_ready_reason());
+        return false;
+    }
+    s_rec = NULL;
+#elif CONFIG_MUSE_LONG_VOICE_NOTE
     s_rec_capacity = REC_INITIAL_FRAMES;
     s_extra_reported = false;
     s_rec = heap_caps_malloc(s_rec_capacity * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
     s_rec = heap_caps_malloc(MAX_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #endif
+#if !CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
     if (!s_rec) {
         ESP_LOGE(TAG, "no memory to keep a note");
     }
+#endif
 #endif
     if (!ready && !s_rec) {
         go_idle(not_ready_reason());
@@ -4150,7 +4216,11 @@ static void voice_task(void *arg)
         /* A toggled note's opening is in the ring already (a reply's tail skipped). */
         muse_wakeword_set_ptt_turn(!synthetic);   /* a real turn pauses the runner */
 #if CONFIG_MUSE_LONG_VOICE_NOTE
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+        bool note_yielded = true;
+#else
         bool note_yielded = s_rec != NULL;
+#endif
         if (note_yielded) muse_avatar_motion_yield_start();
 #endif
         bool ok = record(synthetic, pending_down && !toggle, &held, why, sizeof(why));
@@ -4162,6 +4232,13 @@ static void voice_task(void *arg)
         muse_wakeword_set_ptt_turn(false);
         note_toggled(false);
         pending_down = false;
+#if CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE
+        if (!ok) {
+            pre_reset();
+            go_idle(why);
+            continue;
+        }
+#endif
         if (held < MIN_HELD_FRAMES && !gated) {
             /* Only a press that interrupted a reply gets here undecided: it's
              * judged by what it held before its release. */

@@ -27,6 +27,14 @@ pressure a note may stop at 15 seconds, or fail with a memory message if no
 larger buffer can be allocated. A buffered note is retained for retry when it
 cannot be sent.
 
+An experimental, default-off `CONFIG_MUSE_EXPERIMENTAL_STREAMING_NOTE` option
+instead streams up to five minutes, including pre-roll, without retaining a
+full copy. It requires a connection and cannot save or retry a failed note.
+Backlog overflow, disconnect, microphone failure or an account change aborts
+the request. Server request limits and five-minute recording, cancellation and
+delivery on the puck are unverified. Do not enable it for production; a local
+build or serialized request test is not evidence that the server accepts it.
+
 ## Build
 
 Use ESP-IDF **v6.0.3**, and keep any SDK token in its private fragment, not

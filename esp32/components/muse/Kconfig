@@ -121,6 +121,16 @@ menu "Muse"
             then grow the buffer only when PSRAM headroom permits. Notes may
             stop earlier under memory pressure.
 
+    config MUSE_EXPERIMENTAL_STREAMING_NOTE
+        bool "Stream voice notes up to five minutes (experimental)"
+        depends on MUSE_LONG_VOICE_NOTE
+        default n
+        help
+            Stream without retaining a complete recording. A working connection
+            is required and there is no offline save or retry. A slow or lost
+            connection aborts the note. Server size limits and device behavior
+            have not been verified; do not enable for production use.
+
     config MUSE_AVATAR_ANIMATIONS_PACK
         string "Clip pack built into the app (development)"
         depends on MUSE_AVATAR_ANIMATIONS
