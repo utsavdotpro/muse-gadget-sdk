@@ -4178,6 +4178,9 @@ static bool update_sleep(void)
             lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
         }
 #if CONFIG_MUSE_PAM_HOME_CLOCK
+#if CONFIG_MUSE_PAM_SNTP_SYNC
+        (void)muse_clock_sntp_drain();
+#endif
         update_home_clock(s_home_clock_paired, true);
 #endif
     }
@@ -4618,7 +4621,12 @@ static void update_chrome(float now)
         lv_obj_set_flag(s_mic_icon, LV_OBJ_FLAG_HIDDEN, !mic);
     }
 #if CONFIG_MUSE_PAM_HOME_CLOCK
+#if CONFIG_MUSE_PAM_SNTP_SYNC
+    bool clock_synced_now = muse_clock_sntp_tick(w.state == MUSE_WIFI_CONNECTED);
+    update_home_clock(paired, clock_synced_now);
+#else
     update_home_clock(paired, false);
+#endif
 #endif
 
     if (s_home) {

@@ -126,6 +126,27 @@ screen, status, captions and replies use dark translucent overlays. The
 separate latest-reply page keeps its original layout and background. Black or
 transparent space already present in an asset remains.
 
+## Home clock and SNTP sync
+
+With `CONFIG_MUSE_PAM_HOME_CLOCK=y`, the top 82 px black band above the 384 px
+bottom-anchored avatar displays compact connectivity/power status, the synced
+date and `HH:MM` time (no seconds, e.g. `Sun 27 Dec  18:46`), and `Ready` on
+transparent backgrounds with no patchy rectangles. Side microphone and power
+hint icons are hidden while physical button controls and the upper-left
+quick-mute speaker button stay active. When the clock is unset or unpaired,
+the clock row is hidden cleanly.
+
+With `CONFIG_MUSE_PAM_SNTP_SYNC=y`, the device starts ESP-NETIF SNTP when Wi-Fi
+connects using `pool.ntp.org` with `time.google.com` fallback
+(`CONFIG_LWIP_SNTP_MAX_SERVERS=2`), resyncs hourly
+(`CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000`) and on Wi-Fi reconnect
+(`esp_sntp_restart()`), and applies synced UTC time through `muse_clock`.
+No extra API key or task is needed. If an offset has already been saved in NVS
+or supplied by the phone/console (for example via
+`clock=UNIX_SECONDS[,OFFSET_MINUTES]`), that offset is preserved; otherwise
+`CONFIG_MUSE_PAM_CLOCK_UTC_OFFSET_MIN` is used as a non-persisted default
+(`420` minutes = Asia/Bangkok, UTC+7, no DST).
+
 ## Upstream sync
 
 Keep the profile in `devices/sdkconfig.pam-puck` and this document separate

@@ -139,6 +139,86 @@ int main(void) {
         ring_chord = 2 * math.sqrt(ring_in * ring_in - dy * dy)
         self.assertGreater(ring_chord, 180)
 
+    def test_sntp_offset_precedence_and_utc_conversion(self):
+        clock_src = (ROOT / "components/muse/muse_clock.c").read_text()
+        valid_after = next(
+            line for line in clock_src.splitlines() if line.startswith("#define CLOCK_VALID_AFTER_MS ")
+        )
+        helpers = clock_src[
+            clock_src.index("static bool clock_sntp_valid_ms("):clock_src.index("static void on_sntp_sync(")
+        ]
+        ui_src = (ROOT / "components/muse/muse_ui.c").read_text()
+        fmt = ui_src[ui_src.index("static bool home_clock_format("):ui_src.index("static void update_home_clock(")]
+
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+''' + valid_after + "\n" + helpers + "\n" + fmt + r'''
+static void assert_local(int64_t unix_ms, int16_t offset_min, const char *want_date, const char *want_time) {
+    assert(clock_sntp_valid_ms(unix_ms));
+    time_t local = (time_t)(unix_ms / 1000) + (time_t)offset_min * 60;
+    struct tm tm;
+    gmtime_r(&local, &tm);
+    char date[24], time_s[8];
+    int key = -1;
+    assert(home_clock_format(true, &tm, date, sizeof(date), time_s, sizeof(time_s), &key));
+    assert(strcmp(date, want_date) == 0);
+    assert(strcmp(time_s, want_time) == 0);
+    assert(key > 0);
+}
+
+int main(void) {
+    /* Reject unset / pre-2024 NTP timestamps. */
+    assert(!clock_sntp_valid_ms(0));
+    assert(!clock_sntp_valid_ms(1704067199999LL));
+    assert(clock_sntp_valid_ms(1704067200000LL));
+
+    /* Precedence: explicit saved/phone/console offset wins over fallback default. */
+    assert(clock_sntp_should_apply_default(false));
+    assert(!clock_sntp_should_apply_default(true));
+
+    /* 2026-12-27 11:46:59 UTC */
+    const int64_t sun_1146_utc_ms = 1798372019000LL;
+    assert_local(sun_1146_utc_ms, 420, "Sun 27 Dec", "18:46");   /* Asia/Bangkok UTC+7 */
+    assert_local(sun_1146_utc_ms, 0, "Sun 27 Dec", "11:46");     /* Explicit UTC+0 preserved */
+    assert_local(sun_1146_utc_ms, -300, "Sun 27 Dec", "06:46");  /* Negative offset */
+
+    /* 2026-12-26 17:05:00 UTC rolls into Sunday midnight in UTC+7. */
+    const int64_t sat_1705_utc_ms = 1798304700000LL;
+    assert_local(sat_1705_utc_ms, 420, "Sun 27 Dec", "00:05");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "t.c"
+            exe = Path(tmp) / "t"
+            src.write_text(code)
+            cc = shlex.split(os.environ.get("CC", "cc"))
+            subprocess.run(cc + ["-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+        # Static checks for SNTP profile, fallback server, reconnect restart, and non-blocking setup.
+        cfg = (ROOT / "devices/sdkconfig.pam-puck").read_text()
+        self.assertIn("CONFIG_MUSE_PAM_SNTP_SYNC=y", cfg)
+        self.assertIn("CONFIG_MUSE_PAM_CLOCK_UTC_OFFSET_MIN=420", cfg)
+        self.assertIn("CONFIG_LWIP_SNTP_MAX_SERVERS=2", cfg)
+        self.assertIn("CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000", cfg)
+        self.assertIn('ESP_SNTP_SERVER_LIST("pool.ntp.org", "time.google.com")', clock_src)
+        self.assertIn("cfg.wait_for_sync = false;", clock_src)
+        self.assertIn("esp_sntp_restart();", clock_src)
+        self.assertIn("explicit_offset", clock_src)
+        self.assertIn("muse_clock_sntp_tick(w.state == MUSE_WIFI_CONNECTED)", ui_src)
+        self.assertIn("muse_clock_sntp_drain()", ui_src)
+        doc = (ROOT / "docs/pam-puck.md").read_text()
+        self.assertIn("pool.ntp.org", doc)
+        self.assertIn("time.google.com", doc)
+        self.assertIn("Asia/Bangkok", doc)
+        self.assertIn("420", doc)
+
 
 if __name__ == "__main__":
     unittest.main()
