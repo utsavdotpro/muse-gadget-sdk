@@ -311,18 +311,56 @@ int main(void) {
     assert(s_labels[2]->y == s_labels[1]->y + 40 + 2 * REPLY_DIVIDER_GAP + REPLY_DIVIDER_H);
     assert(s_labels[3]->flags & LV_OBJ_FLAG_HIDDEN);
     assert(s_dividers[2]->flags & LV_OBJ_FLAG_HIDDEN);
+    for (size_t i = 3; i < MUSE_REVIEW_HISTORY_MAX; i++) {
+        assert((s_labels[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_labels[i]->y == 0);
+    }
+    for (size_t i = 2; i < MUSE_REVIEW_HISTORY_MAX - 1; i++) {
+        assert((s_dividers[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_dividers[i]->y == 0);
+    }
 
     /* Dismiss button calls muse_ui_jump_face and marks turn seen. */
     done_cb(NULL);
     assert(jump_face_calls == 1);
     assert(muse_reply_pop_is_seen(&s_pop_state, 7, 1));
 
+    /* Shrinking from 10 entries to 3 (and to empty) resets hidden labels/dividers to y=0. */
+    mock_count = MUSE_REVIEW_HISTORY_MAX;
+    for (size_t i = 0; i < MUSE_REVIEW_HISTORY_MAX; i++) {
+        snprintf(mock_texts[i], sizeof(mock_texts[i]), "Entry %zu", i);
+    }
+    mock_snap.revision = 2;
+    new_reply_cb(NULL);
+    assert(s_labels[9]->y > 0 && !(s_labels[9]->flags & LV_OBJ_FLAG_HIDDEN));
+    assert(s_dividers[8]->y > 0 && !(s_dividers[8]->flags & LV_OBJ_FLAG_HIDDEN));
+
+    mock_count = 3;
+    mock_snap.revision = 3;
+    new_reply_cb(NULL);
+    for (size_t i = 3; i < MUSE_REVIEW_HISTORY_MAX; i++) {
+        assert((s_labels[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_labels[i]->y == 0);
+    }
+    for (size_t i = 2; i < MUSE_REVIEW_HISTORY_MAX - 1; i++) {
+        assert((s_dividers[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_dividers[i]->y == 0);
+    }
+
+    mock_count = 0;
+    mock_snap.available = false;
+    mock_snap.revision = 4;
+    new_reply_cb(NULL);
+    assert(!(s_labels[0]->flags & LV_OBJ_FLAG_HIDDEN) && s_labels[0]->y == 0);
+    for (size_t i = 1; i < MUSE_REVIEW_HISTORY_MAX; i++) {
+        assert((s_labels[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_labels[i]->y == 0);
+    }
+    for (size_t i = 0; i < MUSE_REVIEW_HISTORY_MAX - 1; i++) {
+        assert((s_dividers[i]->flags & LV_OBJ_FLAG_HIDDEN) && s_dividers[i]->y == 0);
+    }
+
     /* Auto-pop fires on >90 bytes for a new turn while on Home, not for <=90 bytes,
      * and renders the FULL history list newest-first with scroll at top. */
     muse_latest_reply_set_visible(false);
     muse_reply_pop_guards_t home = { .on_home = true };
     last_tile_set = NULL;
-    mock_snap = (muse_review_snapshot_t){ .available = true, .revision = 2, .epoch = 1, .turn = 8 };
+    mock_snap = (muse_review_snapshot_t){ .available = true, .revision = 5, .epoch = 1, .turn = 8 };
     mock_count = 2;
     memset(mock_texts[0], 'x', 90);
     mock_texts[0][90] = '\0';
@@ -331,7 +369,7 @@ int main(void) {
     assert(last_tile_set == NULL);
     memset(mock_texts[0], 'x', 91);
     mock_texts[0][91] = '\0';
-    mock_snap.revision = 3;
+    mock_snap.revision = 6;
     muse_latest_reply_tick_with_guards(&home);
     assert(last_tile_set == s_tile);
     assert(s_visible);
@@ -347,14 +385,14 @@ int main(void) {
     last_tile_set = NULL;
     memset(mock_texts[0], 'y', 140);
     mock_texts[0][140] = '\0';
-    mock_snap.revision = 4;
+    mock_snap.revision = 7;
     muse_latest_reply_tick_with_guards(&home);
     assert(last_tile_set == NULL);
 
     /* Unwrap guard: a Montserrat 18 copy with fallback skips redundant lookup. */
     lv_font_t wrapped_m18 = lv_font_montserrat_18;
     wrapped_m18.fallback = &fake_caption_latin;
-    mock_snap = (muse_review_snapshot_t){ .available = true, .revision = 5, .epoch = 1, .turn = 9 };
+    mock_snap = (muse_review_snapshot_t){ .available = true, .revision = 8, .epoch = 1, .turn = 9 };
     mock_count = 1;
     snprintf(mock_texts[0], sizeof(mock_texts[0]), "WRAP");
     s_font_for = NULL;
@@ -367,7 +405,9 @@ int main(void) {
 
     /* NULL callback guard. */
     s_font_for = NULL;
-    mock_snap.revision = 6;
+    mock_count = 3;
+    mock_snap.available = true;
+    mock_snap.revision = 9;
     new_reply_cb(NULL);
     assert_body_font(s_labels[0]->font, NULL);
 

@@ -163,10 +163,12 @@ static void hide_unused(size_t used)
 {
     for (size_t i = used; i < MUSE_REVIEW_HISTORY_MAX; i++) {
         lv_label_set_text_static(s_labels[i], "");
+        lv_obj_set_y(s_labels[i], 0);
         lv_obj_add_flag(s_labels[i], LV_OBJ_FLAG_HIDDEN);
     }
     size_t divs = used > 0 ? used - 1 : 0;
     for (size_t i = divs; i < MUSE_REVIEW_HISTORY_MAX - 1; i++) {
+        lv_obj_set_y(s_dividers[i], 0);
         lv_obj_add_flag(s_dividers[i], LV_OBJ_FLAG_HIDDEN);
     }
 }
