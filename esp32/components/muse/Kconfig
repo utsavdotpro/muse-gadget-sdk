@@ -121,6 +121,15 @@ menu "Muse"
             then grow the buffer only when PSRAM headroom permits. Notes may
             stop earlier under memory pressure.
 
+    config MUSE_PAM_WORK_STATUS
+        bool "Pam work status page"
+        depends on MUSE_LATEST_REPLY && MUSE_BOARD_WAVESHARE_S3_175C
+        depends on !MUSE_GADGET_BLE_AUDIO && !MUSE_UI_FREEINK
+        default n
+        help
+            Add a round-safe page showing up to four work items sent by the
+            connected VM. The page marks the age of the last received update.
+
     config MUSE_AVATAR_ANIMATIONS_PACK
         string "Clip pack built into the app (development)"
         depends on MUSE_AVATAR_ANIMATIONS
