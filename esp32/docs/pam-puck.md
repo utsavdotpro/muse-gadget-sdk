@@ -128,6 +128,11 @@ python3 esp32/tools/publish_pam_puck.py --publish
 `--allow-non-main`), refuses any non-empty `CONFIG_GADGET_SDK_TOKEN`,
 `CONFIG_HOMEHUB_WIFI_SSID`, or `CONFIG_HOMEHUB_WIFI_PASSWORD`, refuses
 `CONFIG_HOMEHUB_OTA_ENABLED=y`, and refuses to overwrite an existing tag or
+release. Non-`--skip-build` runs cleanly wipe the dedicated
+`esp32/build-pam-puck-release` directory (guarded to stay inside `esp32/` with
+a `build-pam-puck` prefix and reject symlinks) so CMake never reuses a cached
+`PROJECT_VER`; the script also asserts the embedded binary version is not
+`.dirty` and ends with `+g<HEAD[:8]>` before writing any manifest or creating a
 release. Only the **latest** firmware release is kept in GitHub Releases so
 storage does not fill up: after the new release is created **and** both
 uploaded assets (`pam-puck-<sanitized-version>.bin` with matching size and

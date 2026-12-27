@@ -183,7 +183,7 @@ class PublishPamPuckTest(unittest.TestCase):
             build_dir = Path(tmp) / "build"
             out_dir = Path(tmp) / "out"
             build_dir.mkdir()
-            raw = _fake_bin("1.0.0+g7c00e7ea", 2048)
+            raw = _fake_bin("1.0.0+g77777777", 2048)
             (build_dir / "muse-gadget.bin").write_bytes(raw)
             (build_dir / "sdkconfig").write_text(
                 'CONFIG_GADGET_SDK_TOKEN=""\n'
@@ -298,7 +298,7 @@ class PublishPamPuckTest(unittest.TestCase):
             build_dir = Path(tmp) / "build"
             out_dir = Path(tmp) / "out"
             build_dir.mkdir()
-            raw = _fake_bin("1.0.1+gnew1234", 2048)
+            raw = _fake_bin("1.0.1+gaaaaaaaa", 2048)
             (build_dir / "muse-gadget.bin").write_bytes(raw)
             (build_dir / "sdkconfig").write_text(
                 'CONFIG_GADGET_SDK_TOKEN=""\n'
@@ -372,9 +372,9 @@ class PublishPamPuckTest(unittest.TestCase):
                         cmd,
                         0,
                         stdout=json.dumps({
-                            "tagName": "pam-puck-1.0.1-gnew1234",
+                            "tagName": "pam-puck-1.0.1-gaaaaaaaa",
                             "assets": [
-                                {"name": "pam-puck-1.0.1-gnew1234.bin", "size": len(raw)},
+                                {"name": "pam-puck-1.0.1-gaaaaaaaa.bin", "size": len(raw)},
                                 {"name": "pam-puck-manifest.json", "size": 300},
                             ],
                         }),
@@ -397,6 +397,90 @@ class PublishPamPuckTest(unittest.TestCase):
                 ])
             self.assertEqual(rc, 0)
             self.assertEqual(order, ["create", "verify", "delete:pam-puck-1.0.0-gold"])
+
+    def test_validate_image_version_for_head_and_safe_clean(self) -> None:
+        head = "54aab83a78a17714e8266ca422adad458abbf5d7"
+        pub.validate_image_version_for_head("1.0.0+g54aab83a", head)
+        pub.validate_image_version_for_head("1.0.0+g54AAB83A", head)
+
+        for bad in (
+            "",
+            "1.0.0",
+            "1.0.0+nogit",
+            "1.0.0+gc8614ee1",
+            "1.0.0+g54aab83a.dirty",
+            "1.0.0+gc8614ee1.dirty",
+        ):
+            with self.subTest(version=bad):
+                with self.assertRaises(pub.PublishError):
+                    pub.validate_image_version_for_head(bad, head)
+
+        # main() refuses stale embedded version before writing manifest or invoking gh.
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp) / "build"
+            out_dir = Path(tmp) / "out"
+            build_dir.mkdir()
+            (build_dir / "muse-gadget.bin").write_bytes(_fake_bin("1.0.0+gc8614ee1", 2048))
+            (build_dir / "sdkconfig").write_text(
+                'CONFIG_GADGET_SDK_TOKEN=""\n'
+                '# CONFIG_HOMEHUB_OTA_ENABLED is not set\n'
+                'CONFIG_MUSE_PAM_OTA=y\n'
+                'CONFIG_MUSE_DEVICE_MODEL_ID="muse-gadget-waveshare-s3-175c"\n'
+            )
+
+            def fake_stale(cmd, **_kw):
+                if cmd[:2] == ["git", "status"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:2] == ["git", "fetch"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:2] == ["git", "rev-parse"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=head + "\n", stderr="")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            with (
+                mock.patch.object(pub, "run_cmd", side_effect=fake_stale),
+                mock.patch.object(pub, "run_host_tests"),
+            ):
+                with self.assertRaises(pub.PublishError) as ctx:
+                    pub.main([
+                        "--skip-build",
+                        "--allow-non-main",
+                        "--build-dir", str(build_dir),
+                        "--out-dir", str(out_dir),
+                    ])
+            self.assertIn("+g54aab83a", str(ctx.exception))
+            self.assertFalse((out_dir / "pam-puck-manifest.json").exists())
+
+        # safe_clean_build_dir deletes only guarded build-pam-puck* dirs inside esp32/.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_esp32 = Path(tmp) / "esp32"
+            fake_esp32.mkdir()
+            good_dir = fake_esp32 / "build-pam-puck-release"
+            good_dir.mkdir()
+            (good_dir / "stale.txt").write_text("old")
+            pub.safe_clean_build_dir(fake_esp32, good_dir)
+            self.assertFalse(good_dir.exists())
+
+            outside = Path(tmp) / "build-pam-puck-outside"
+            outside.mkdir()
+            with self.assertRaises(pub.PublishError):
+                pub.safe_clean_build_dir(fake_esp32, outside)
+            self.assertTrue(outside.exists())
+
+            wrong_name = fake_esp32 / "other-dir"
+            wrong_name.mkdir()
+            with self.assertRaises(pub.PublishError):
+                pub.safe_clean_build_dir(fake_esp32, wrong_name)
+            self.assertTrue(wrong_name.exists())
+
+            with self.assertRaises(pub.PublishError):
+                pub.safe_clean_build_dir(fake_esp32, fake_esp32)
+
+            sym = fake_esp32 / "build-pam-puck-link"
+            sym.symlink_to(outside)
+            with self.assertRaises(pub.PublishError):
+                pub.safe_clean_build_dir(fake_esp32, sym)
+            self.assertTrue(outside.exists())
 
 
 if __name__ == "__main__":

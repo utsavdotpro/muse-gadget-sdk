@@ -390,11 +390,51 @@ def build_gh_command(
     ]
 
 
+def validate_image_version_for_head(version: str, head_sha: str) -> None:
+    """Refuse dirty or stale firmware versions that do not match HEAD."""
+    if not version or ".dirty" in version:
+        raise PublishError(
+            f"refusing to publish: embedded version {version!r} is dirty or empty"
+        )
+    expected_suffix = f"+g{head_sha[:8].lower()}"
+    if not version.lower().endswith(expected_suffix):
+        raise PublishError(
+            f"refusing to publish: embedded version {version!r} does not end with "
+            f"{expected_suffix!r} for HEAD {head_sha} (stale build cache?)"
+        )
+
+
+def safe_clean_build_dir(esp32_dir: Path, build_dir: Path) -> None:
+    """Remove a dedicated build directory inside esp32/ before a fresh build.
+
+    Guards against accidental deletion outside esp32/ or of non-build paths.
+    """
+    esp32_resolved = esp32_dir.resolve()
+    if build_dir.is_symlink():
+        raise PublishError(f"refusing to remove symlink build dir: {build_dir}")
+    build_resolved = build_dir.resolve()
+    if build_resolved == esp32_resolved:
+        raise PublishError(f"refusing to remove esp32 root directory: {build_resolved}")
+    try:
+        build_resolved.relative_to(esp32_resolved)
+    except ValueError as exc:
+        raise PublishError(
+            f"refusing to clean build dir outside esp32/: {build_resolved}"
+        ) from exc
+    if not build_resolved.name.startswith("build-pam-puck"):
+        raise PublishError(
+            f"refusing to clean build dir without 'build-pam-puck' prefix: {build_resolved.name}"
+        )
+    if build_resolved.exists():
+        shutil.rmtree(build_resolved)
+
+
 def run_build(esp32_dir: Path, build_dir: Path) -> None:
     if shutil.which("idf.py") is None:
         raise PublishError(
             "idf.py not found in PATH; activate ESP-IDF v6.0.3 (export.sh) before running"
         )
+    safe_clean_build_dir(esp32_dir, build_dir)
     cmd = [
         "idf.py",
         "-B",
@@ -434,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         "--build-dir",
         type=Path,
         default=None,
-        help="Build directory (default: esp32/build-pam-puck).",
+        help="Dedicated publish build directory inside esp32/ (default: esp32/build-pam-puck-release; wiped before each fresh build).",
     )
     parser.add_argument(
         "--out-dir",
@@ -454,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
 
     esp32_dir = Path(__file__).resolve().parents[1]
     repo_root = esp32_dir.parent
-    build_dir = (args.build_dir or (esp32_dir / "build-pam-puck")).resolve()
+    build_dir = (args.build_dir or (esp32_dir / "build-pam-puck-release")).resolve()
     out_dir = (args.out_dir or (build_dir / "pam-ota-release")).resolve()
 
     head_sha = check_git_preflight(
@@ -477,6 +517,7 @@ def main(argv: list[str] | None = None) -> int:
         raise PublishError(f"built firmware binary not found: {bin_src}")
 
     version = read_image_version(bin_src)
+    validate_image_version_for_head(version, head_sha)
     bin_size = bin_src.stat().st_size
     sha256_hex = sha256_file(bin_src)
 
