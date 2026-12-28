@@ -232,6 +232,7 @@ void vTaskDelay(TickType_t ticks) {
     if(scenario==14 && atomic_load(&s_frames)>=40)selected=MUSE_AVATAR_BUILTIN;   /* bounded, should the upload not stop it */
     if(scenario==15 && phase==2 && atomic_load(&s_frames)>=10)selected=MUSE_AVATAR_BUILTIN;
     if((scenario==20 || scenario==21) && atomic_load(&s_frames)>=6)selected=MUSE_AVATAR_BUILTIN;
+    if(scenario==34 && atomic_load(&s_frames)>=6)selected=MUSE_AVATAR_BUILTIN;
     if((scenario==24 || scenario==25) && atomic_load(&s_frames)>=9)selected=MUSE_AVATAR_BUILTIN;
 }
 static atomic_bool worker_go;   /* 14: the worker runs once its thread is known */
@@ -292,6 +293,7 @@ int main(int argc,char **argv) {
     if(scenario==15)heap_total=512*1024+fake_dec_bytes(240,240)+2*(240*240*2+64)+32768+8192;
     /* 16: a 1.75C online, as 11. */
     if(scenario==16)heap_total=1300*1024;
+    if(scenario==34)heap_total=1300*1024;
     if(scenario==28)mode=MUSE_MODE_LISTENING;   /* tick must start the worker in a call */
     uint8_t key[32]={0};muse_avatar_motion_bind(key,key);
     if(scenario==21) {
@@ -368,6 +370,7 @@ int main(int argc,char **argv) {
     if(scenario==8) {assert(atomic_load(&s_frames)>=6 && atomic_load(&s_skipped)>0 && decoded<20 && !allocations);}
     /* 1.3 MB free: room for a 240 px decoder above the reserve, so it plays. */
     if(scenario==9) {assert(atomic_load(&s_frames)>=6 && !atomic_load(&s_failed) && !allocations);}
+    if(scenario==34) {assert(atomic_load(&s_frames)>=6 && heap_min_free>=RESERVE && !allocations);}
     /* Counted heap across a loop end and an idle-to-working switch: no freeze,
      * no pack reload, and free PSRAM never dips under the 512 KiB reserve. */
     if(scenario==10) {assert(atomic_load(&s_frames)>=14 && opens>=3 && !atomic_load(&s_failed) && heap_min_free>=512*1024 && !allocations);}
@@ -554,7 +557,7 @@ def stage_motion(stage):
 
 class AvatarMotionRuntime(unittest.TestCase):
     def test_worker_transitions_and_frame_pacing(self):
-        self.run_worker(False, [*range(22), 32, 33])
+        self.run_worker(False, [*range(22), 32, 33, 34])
 
     def test_s3_18_resume_with_limited_internal_ram(self):
         self.run_worker(True, [22])
@@ -576,7 +579,12 @@ class AvatarMotionRuntime(unittest.TestCase):
                 '-o', exe], check=True)
             for scenario in scenarios:
                 with self.subTest(scenario=scenario):
-                    (stage / 'pack.dat').write_bytes(pack)   # each starts with the pack installed (17 clears it)
+                    if scenario == 34:
+                        large_unit = unit + bytes(6000 - len(unit))
+                        data = bytes(32) + clips.make_pack(bytes(32), {'idle': [large_unit] * 80})
+                    else:
+                        data = pack
+                    (stage / 'pack.dat').write_bytes(data)   # each starts with the pack installed (17 clears it)
                     subprocess.run([exe, str(scenario)], check=True, timeout=10,
                         env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0:halt_on_error=1'})
 
