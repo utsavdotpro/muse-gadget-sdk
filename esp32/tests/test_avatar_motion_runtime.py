@@ -56,6 +56,7 @@ void *heap_caps_malloc(size_t bytes,unsigned caps);
 void *heap_caps_calloc(size_t count,size_t bytes,unsigned caps);
 void heap_caps_free(void *ptr);
 size_t heap_caps_get_free_size(unsigned caps);
+size_t heap_caps_get_largest_free_block(unsigned caps);
 void vTaskDelay(TickType_t ticks);
 void vTaskDeleteWithCaps(TaskHandle_t task);
 BaseType_t xTaskCreatePinnedToCoreWithCaps(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *task,int core,unsigned caps);
@@ -128,6 +129,7 @@ size_t heap_caps_get_free_size(unsigned caps) {
     pthread_mutex_lock(&heap_lock);size_t used=heap_used;pthread_mutex_unlock(&heap_lock);
     return heap_total?heap_total-used:scenario==4 && phase==1?32*1024:scenario==9?1300*1024:64*1024*1024;
 }
+size_t heap_caps_get_largest_free_block(unsigned caps) {return heap_caps_get_free_size(caps);}
 muse_vdec_sps_t muse_vdec_sps_needs(const uint8_t *au,uint32_t len,muse_vdec_needs_t *out) {
     (void)au;(void)len;*out=(muse_vdec_needs_t){1,fake_dec_bytes(240,240)};return MUSE_VDEC_SPS_READ;
 }
@@ -194,7 +196,7 @@ void vTaskDelay(TickType_t ticks) {
             /* Playing: what it holds is the pack, scratch and decoder, and stopping it frees that and the frame
              * it keeps on screen, no more. */
             size_t free_now=heap_caps_get_free_size(0),held=atomic_load(&s_held);
-            assert(held==atomic_load(&s_loaded)+MUSE_AVATAR_FRAME_MAX+fake_dec_bytes(240,240));
+            assert(held==MUSE_AVATAR_FRAME_MAX+fake_dec_bytes(240,240));
             assert(s_frame);held+=sizeof(frame_t)+240*240*2;
             assert(!muse_avatar_motion_frees(free_now) && muse_avatar_motion_frees(free_now+1));
             assert(muse_avatar_motion_frees(free_now+held) && !muse_avatar_motion_frees(free_now+held+1));
@@ -240,6 +242,22 @@ static void start_worker(void) {
 }
 int main(int argc,char **argv) {
     assert(argc==2);scenario=atoi(argv[1]);if(scenario==2 || scenario==24 || scenario==28)decode_cost=70000;
+    if(scenario==33) {
+        uint8_t key[32]={0},scratch[MUSE_AVATAR_FRAME_MAX];muse_avatar_pack_t pack;FILE *stream;
+        bool no_room;uint8_t *bytes=load_pack(key,key,&pack,&stream,&no_room);
+        assert(bytes && stream && !no_room);
+        heap_caps_free(bytes);pack.data=NULL;
+        uint32_t cursor=0,size;const uint8_t *data;
+        assert(pack_frame(&pack,stream,MUSE_CLIP_IDLE,&cursor,scratch,&data,&size) && data==scratch && size);
+        FILE *writer=fopen(PACK_FILE,"r+b");assert(writer);
+        long offset=32+(long)pack.clip[MUSE_CLIP_IDLE].offset+8;
+        assert(!fseek(writer,offset,SEEK_SET));int original=fgetc(writer);assert(original!=EOF);
+        assert(!fseek(writer,offset,SEEK_SET) && fputc(original^1,writer)!=EOF && !fflush(writer));
+        cursor=0;assert(!pack_frame(&pack,stream,MUSE_CLIP_IDLE,&cursor,scratch,&data,&size));
+        assert(!fseek(writer,offset,SEEK_SET) && fputc(original,writer)!=EOF && !fclose(writer));
+        fclose(stream);assert(!allocations);
+        puts("PASS streamed frames reject corruption");return 0;
+    }
     if(scenario==32) {
         muse_pose_t pose={.mode=MUSE_MODE_IDLE};
         atomic_store(&s_coverage,(1u<<MUSE_AVATAR_CLIPS)-1);
@@ -485,6 +503,7 @@ void *heap_caps_malloc(size_t bytes,unsigned caps) {(void)caps;void *p=malloc(by
 void *heap_caps_calloc(size_t n,size_t bytes,unsigned caps) {(void)caps;void *p=calloc(n,bytes);if(p)allocations++;return p;}
 void heap_caps_free(void *p) {if(p){allocations--;free(p);}}
 size_t heap_caps_get_free_size(unsigned caps) {(void)caps;return 64*1024*1024;}
+size_t heap_caps_get_largest_free_block(unsigned caps) {return heap_caps_get_free_size(caps);}
 void vTaskDeleteWithCaps(TaskHandle_t task) {(void)task;}
 BaseType_t xTaskCreatePinnedToCoreWithCaps(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *task,int core,unsigned caps) {
     (void)name;(void)stack;(void)arg;(void)priority;(void)task;(void)core;(void)caps;queued=fn;return pdPASS;
@@ -535,7 +554,7 @@ def stage_motion(stage):
 
 class AvatarMotionRuntime(unittest.TestCase):
     def test_worker_transitions_and_frame_pacing(self):
-        self.run_worker(False, [*range(22), 32])
+        self.run_worker(False, [*range(22), 32, 33])
 
     def test_s3_18_resume_with_limited_internal_ram(self):
         self.run_worker(True, [22])
