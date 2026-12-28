@@ -202,7 +202,7 @@ void vTaskDelay(TickType_t ticks) {
             assert(muse_avatar_motion_frees(free_now+held) && !muse_avatar_motion_frees(free_now+held+1));
             phase=2;
         }
-        if(scenario==3 || scenario==7 || scenario==12 || (scenario>=24 && scenario!=28))mode=MUSE_MODE_SPEAKING;
+        if(scenario==3 || scenario==7 || scenario==12 || (scenario>=24 && scenario<=31 && scenario!=28))mode=MUSE_MODE_SPEAKING;
         if(scenario==4)atomic_store(&s_want,MUSE_CLIP_WORKING);
         if(scenario==5)atomic_store(&s_installing,true);
     }
