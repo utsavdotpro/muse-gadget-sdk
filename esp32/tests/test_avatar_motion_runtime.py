@@ -162,7 +162,7 @@ muse_vdec_result_t muse_vdec_decode(muse_vdec_t *d,const uint8_t *data,uint32_t 
     *pic=(muse_pic_t){y_plane,uv_plane,uv_plane,d->width,d->width/2,d->width,d->height,0,NULL,0,0};return MUSE_VDEC_PICTURE;
 }
 void vTaskDelay(TickType_t ticks) {
-    if(scenario==14) {nap();if(!pthread_equal(pthread_self(),worker_thread))return;}   /* the uploader's waits: real time only */
+    if(scenario==14 || scenario==35) {nap();if(!pthread_equal(pthread_self(),worker_thread))return;}   /* uploader's waits */
     clock_us+=(int64_t)ticks*1000;
     if(scenario==31) {   /* 31: every wait wakes up to 2 ms late, as on a core shared with Wi-Fi */
         static uint32_t jitter=12345;jitter=jitter*1103515245u+12345u;clock_us+=(int64_t)((jitter>>8)%2000u);
@@ -229,7 +229,7 @@ void vTaskDelay(TickType_t ticks) {
     if(scenario==30 && changed_at && clock_us-changed_at>2000000 && selected==MUSE_AVATAR_PERSONAL) {
         loaded_hidden=atomic_load(&s_loaded);selected=MUSE_AVATAR_BUILTIN;   /* 2 s hidden */
     }
-    if(scenario==14 && atomic_load(&s_frames)>=40)selected=MUSE_AVATAR_BUILTIN;   /* bounded, should the upload not stop it */
+    if((scenario==14 || scenario==35) && atomic_load(&s_frames)>=40)selected=MUSE_AVATAR_BUILTIN;
     if(scenario==15 && phase==2 && atomic_load(&s_frames)>=10)selected=MUSE_AVATAR_BUILTIN;
     if((scenario==20 || scenario==21) && atomic_load(&s_frames)>=6)selected=MUSE_AVATAR_BUILTIN;
     if(scenario==34 && atomic_load(&s_frames)>=6)selected=MUSE_AVATAR_BUILTIN;
@@ -289,6 +289,7 @@ int main(int argc,char **argv) {
     if(scenario==13)heap_total=1100*1024;
     /* 14: a 700 KiB upload fits once the clip stops, not while it plays. */
     if(scenario==14)heap_total=1536*1024;
+    if(scenario==35)heap_total=4096*1024;
     /* 15: scenario 10's room, with a reader pinning a frame mid-clip. */
     if(scenario==15)heap_total=512*1024+fake_dec_bytes(240,240)+2*(240*240*2+64)+32768+8192;
     /* 16: a 1.75C online, as 11. */
@@ -346,13 +347,14 @@ int main(int argc,char **argv) {
         assert(!s_frame && !allocations && !muse_avatar_motion_acquire());
         puts("PASS a new pack lets the old frame go");return 0;
     }
-    if(scenario==14) {
+    if(scenario==14 || scenario==35) {
         /* The upload begins on its own task while the clip plays: it stops the clip, stages, and the clip stays
          * stopped while installing. */
         muse_pose_t pose={.mode=mode,.happy=1};muse_avatar_motion_tick(&pose);assert(queued);
         pthread_t t;assert(!pthread_create(&t,NULL,worker_main,NULL));worker_thread=t;atomic_store(&worker_go,true);
         while(atomic_load(&s_frames)<3)nap();
-        assert(heap_caps_get_free_size(0)<700*1024+RESERVE);   /* playing: no room yet */
+        if(scenario==14)assert(heap_caps_get_free_size(0)<700*1024+RESERVE);
+        else assert(heap_caps_get_free_size(0)>=700*1024+RESERVE);
         assert(muse_avatar_motion_install_begin(700*1024));
         pthread_join(t,NULL);
         assert(!atomic_load(&s_running) && atomic_load(&s_installing) && !atomic_load(&s_yields));
@@ -557,7 +559,7 @@ def stage_motion(stage):
 
 class AvatarMotionRuntime(unittest.TestCase):
     def test_worker_transitions_and_frame_pacing(self):
-        self.run_worker(False, [*range(22), 32, 33, 34])
+        self.run_worker(False, [*range(22), 32, 33, 34, 35])
 
     def test_s3_18_resume_with_limited_internal_ram(self):
         self.run_worker(True, [22])

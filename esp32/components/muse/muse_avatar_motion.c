@@ -550,13 +550,14 @@ void muse_avatar_motion_install_abort(void) {upload_lock();upload_release();uplo
 bool muse_avatar_motion_install_begin(size_t size) {
     /* A clip playing holds the room the upload stages in: stop it first (it
      * stays stopped while installing). */
-    bool yielded=heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size+RESERVE;
+    bool yielded=muse_avatar_motion_playing() || heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size+RESERVE;
+    bool stopped=true;
     if(yielded) {
-        muse_avatar_motion_yield(true);
+        stopped=muse_avatar_motion_yield(true);
         if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size+RESERVE)muse_avatar_motion_drop_frame();   /* and its kept frame */
     }
     upload_lock();upload_release();
-    bool ok=size>=64 && size<=MUSE_AVATAR_PACK_MAX && !voice_busy() &&
+    bool ok=stopped && size>=64 && size<=MUSE_AVATAR_PACK_MAX && !voice_busy() &&
         keys(s_upload_source,s_upload_binding,&s_upload_epoch) && muse_avatar_files_mount() &&
         heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=size+RESERVE && muse_avatar_files_space(size+32+64*1024);
     if(ok && !s_upload_timer)s_upload_timer=xTimerCreate("avatar_upload",pdMS_TO_TICKS(5000),pdTRUE,NULL,upload_expire);
