@@ -84,7 +84,7 @@ static const char *TAG = "pam_pin";
 
 #define PIN_KP_BOT_Y      (PIN_KP_TOP_Y + PIN_KP_TOP_H + PIN_KP_GAP) /* 383 */
 #define PIN_KP_BOT_H      PIN_KP_ROW_H                               /* 68 -> ends y=451, 15 px black below */
-#define PIN_KP_DEL_OFS_X  -32                                        /* cell centre 390 -> 358, circle x<=376 at y=417 */
+#define PIN_KP_DEL_OFS_X  -38                                        /* cell centre 390 -> 352, glyph right 364.5 clears circle at every glyph row */
 
 /* ---------- Palette ---------- */
 
