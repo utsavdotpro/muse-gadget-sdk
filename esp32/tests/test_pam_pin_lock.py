@@ -291,7 +291,7 @@ int main(void)
         self.assertIn("PIN_KP_TOP_Y      164", pin_ui)
         self.assertIn("PIN_KP_ROW_H      68", pin_ui)
         self.assertIn("PIN_KP_GAP        5", pin_ui)
-        self.assertIn("PIN_KP_DEL_OFS_X  -32", pin_ui)
+        self.assertIn("PIN_KP_DEL_OFS_X  -38", pin_ui)
         self.assertIn("(256 * 44) / 54", pin_ui)
         self.assertIn("lv_obj_set_size(s_av_fallback, 44, 44);", pin_ui)
 
