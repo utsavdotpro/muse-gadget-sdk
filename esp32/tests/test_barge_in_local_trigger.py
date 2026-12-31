@@ -564,10 +564,14 @@ int main(int argc, char **argv)
     run_call(s_scenario == 6, 0);
 
     if (s_scenario == 1) {
-        assert(half_duplex_lines >= 1 && full_duplex_lines == 0);
-        assert(s_aec_start_calls == 0 && s_aec_feed_calls == 0);
         assert(s_barge_calls == 0);
         assert(s_send_nonzero_audible == 0);
+#if CONFIG_MUSE_VOICE_SOFTWARE_AEC
+        assert(s_aec_start_calls == 1 && s_aec_feed_calls > 0);
+#else
+        assert(half_duplex_lines >= 1 && full_duplex_lines == 0);
+        assert(s_aec_start_calls == 0 && s_aec_feed_calls == 0);
+#endif
     } else if (s_scenario == 6) {
         assert(half_duplex_lines >= 1 && full_duplex_lines == 0);
         assert(s_aec_start_calls == 0 && s_aec_feed_calls == 0);
@@ -622,6 +626,53 @@ class BargeInLocalTrigger(unittest.TestCase):
 
     def test_ptt_half_duplex_unchanged(self):
         subprocess.run([str(self.binary), '6'], check=True)
+
+
+class BargeInAecHalfDuplex(unittest.TestCase):
+    """Software AEC compiled in: uplink still gated while Muse is audible."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        stage = Path(cls.tmp.name)
+        for source in MUSE.glob('*.h'):
+            shutil.copyfile(source, stage / source.name)
+        shutil.copyfile(MUSE / 'muse_voice.c', stage / 'muse_voice.c')
+        shutil.copyfile(ROOT / 'tests/muse_ptt_ui_fakes.h', stage / 'muse_ptt_ui_fakes.h')
+        for name in FAKE_HEADERS:
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('#include "muse_ptt_ui_fakes.h"\n')
+        (stage / 'sdkconfig.h').write_text(
+            '#pragma once\n'
+            '#define CONFIG_MUSE_REALTIME_VOICE 1\n'
+            '#define CONFIG_MUSE_VOICE_SOFTWARE_AEC 1\n'
+            '#define CONFIG_MUSE_VOICE_AEC_REF_DELAY_CHUNKS 2\n'
+            '#define CONFIG_MUSE_VOICE_SESSION 1\n'
+            '#define CONFIG_SPIRAM 1\n'
+            '#define CONFIG_MUSE_DEFAULT_VOLUME 20\n'
+        )
+        src = stage / 'harness.c'
+        src.write_text(HARNESS_C)
+        cls.binary = stage / 'harness'
+        cmd = [*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11',
+               '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+               '-Wno-unused-variable', '-Wno-unused-function',
+               '-ffunction-sections', '-fdata-sections', *LINK_GC,
+               '-g', '-O1', *sanitizer_flags(), *NO_PIE,
+               '-include', str(ROOT / 'tests/host_compat.h'),
+               '-I', str(stage),
+               '-I', str(MG / 'include'),
+               str(src),
+               str(MUSE / 'muse_voice_call_core.c'),
+               str(MUSE / 'muse_mic_ring.c'),
+               str(MUSE / 'muse_turn_dot.c'),
+               '-lm', '-o', str(cls.binary)]
+        subprocess.run(cmd, check=True)
+
+    def test_aec_compiled_fan_echo_loud_voice_no_uplink_while_audible(self):
+        subprocess.run([str(self.binary), '1'], check=True)
 
 
 if __name__ == '__main__':

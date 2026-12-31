@@ -312,17 +312,12 @@ int main(void) {
         muse_options_c = (MUSE / "muse_options_ui.c").read_text()
         self.assertIn("void muse_options_ui_close(void)", muse_options_c)
 
-        # Action-home wiring stays on talk_button / home paths only.
         muse_input_c = (MUSE / "muse_input.c").read_text()
-        self.assertNotIn("handle_home_request", muse_input_c[muse_input_c.index("static void aux_button("):])
-        git_diff = subprocess.run(
-            ["git", "diff", "esp32/components/muse/muse_input.c"],
-            cwd=ROOT.parent,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        self.assertNotIn("talk_button", git_diff)
+        aux = muse_input_c[muse_input_c.index("static void aux_button("):muse_input_c.index("static void menu_button(")]
+        self.assertNotIn("handle_home_request", aux)
+        self.assertIn("muse_aux_button_logic.h", muse_input_c)
+        talk = muse_input_c[muse_input_c.index("static void talk_button("):]
+        self.assertNotIn("handle_home_request", talk)
 
 
 if __name__ == "__main__":

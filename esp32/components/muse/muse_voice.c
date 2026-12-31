@@ -3602,9 +3602,10 @@ static void run_call(bool ptt, size_t waking_chunks)
         /* AEC sends its cleaned frames below, so `mic` is false in this mode.
          * Audio the call may not take (a server hold, say) reaches AEC as
          * silence, so none of it is sent in a later frame. */
-        bool aec_mic = aec && captured && c.live && !c.hung_up && !c.server_hold &&
-                       c.input_epoch == muse_input_call_epoch();
-        muse_mic_ring_set(mic || aec_mic);   /* AEC's open mic captures for Muse too: the ring */
+        bool aec_captured = aec && captured && c.live && !c.hung_up && !c.server_hold &&
+                            c.input_epoch == muse_input_call_epoch();
+        bool aec_uplink = aec_captured && (c.gate.full_duplex || muse_vc_gate_mic_open(&c.gate, now));
+        muse_mic_ring_set(mic || aec_uplink);   /* AEC's open mic captures for Muse too: the ring */
 #else
         muse_mic_ring_set(mic);   /* the call's mic open: what goes to Muse this chunk */
 #endif
@@ -3617,7 +3618,7 @@ static void run_call(bool ptt, size_t waking_chunks)
         }
         bool show_mic = mic && c.live && (!ptt || c.held);
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
-        if (aec_mic) show_mic = true;   /* the listening meter stays responsive */
+        if (aec_uplink) show_mic = true;   /* the listening meter stays responsive */
 #endif
         float mic_level = show_mic ? muse_audio_level(s_chunk, MUSE_AUDIO_CHUNK) : 0;
         if (s_monitor) s_monitor_db = show_mic ? muse_audio_dbfs(s_chunk, MUSE_AUDIO_CHUNK) : -100.0f;
@@ -3663,21 +3664,16 @@ static void run_call(bool ptt, size_t waking_chunks)
              * each missed chunk shifts speaker echo out of alignment. On a
              * board with a speaker speech chain (muse_audio_write) the
              * reference is this PCM, before the chain. */
-            size_t clean_n = muse_aec_feed(aec, aec_mic ? s_chunk : silence,
+            size_t clean_n = muse_aec_feed(aec, aec_captured ? s_chunk : silence,
                           n && muse_settings_speaker_on() && !muse_motion_quiet() ? out : silence,
                           muse_settings_speaker_on() && !muse_motion_quiet() ? n : 0);
-            if (clean_n && aec_mic) {
+            if (clean_n && aec_uplink) {
                 int16_t *clean = muse_aec_output(aec);
                 float clean_db = muse_audio_dbfs(clean, clean_n);
                 if (aec_reply.active) {
                     if (!aec_reply.clean_frames || clean_db < aec_reply.clean_min_db) aec_reply.clean_min_db = clean_db;
                     if (!aec_reply.clean_frames || clean_db > aec_reply.clean_max_db) aec_reply.clean_max_db = clean_db;
                     aec_reply.clean_frames++;
-                }
-                /* Half duplex: the gate keeps the mic shut while Muse talks; if any residual slips through, send
-                 * silence so the server's voice detector never treats speaker bleed as the caller. */
-                if (muse_vc_gate_audible(&c.gate, now) && clean_db < -55.0f) {
-                    memset(clean, 0, clean_n * sizeof(int16_t));
                 }
                 muse_voice_call_audio(clean, clean_n);
             }

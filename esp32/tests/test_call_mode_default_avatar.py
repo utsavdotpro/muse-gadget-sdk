@@ -46,16 +46,47 @@ int main(void)
 {
     assert(muse_ui_avatar_personal_missing_uses_builtin(false, false, false));
     assert(muse_ui_avatar_personal_missing_uses_builtin(false, false, true));
-    assert(!muse_ui_avatar_personal_missing_uses_builtin(false, true, true));
+    assert(muse_ui_avatar_personal_missing_uses_builtin(false, true, true));
     assert(muse_ui_avatar_personal_missing_uses_builtin(true, false, true));
     assert(!muse_ui_avatar_personal_missing_uses_builtin(true, false, false));
-    assert(!muse_ui_avatar_personal_missing_uses_builtin(true, true, true));
+    assert(muse_ui_avatar_personal_missing_uses_builtin(true, true, true));
+    assert(!muse_ui_avatar_personal_missing_uses_builtin(true, true, false));
     return 0;
 }
 '''
 
 
+RT_STUB = '''
+#include <stdbool.h>
+
+bool muse_voice_in_call(void) { return true; }
+
+bool muse_ui_voice_call_shows_builtin_avatar(void) { return muse_voice_in_call(); }
+
+'''
+
+
 class CallModeDefaultAvatar(unittest.TestCase):
+    def test_frame_tick_call_builtin_under_realtime_voice_only(self):
+        ui = (MUSE / "muse_ui.c").read_text()
+        i = ui.index("bool call_builtin")
+        chunk = ui[i - 80:i + 80]
+        self.assertIn("CONFIG_MUSE_REALTIME_VOICE", chunk)
+        dec = ui.index("if (muse_ui_voice_call_shows_builtin_avatar())", ui.index("muse_dec_get_area"))
+        self.assertLess(dec, ui.index("bool personal = false", dec))
+
+    def test_rt_without_avatar_sync_compiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "rt.c"
+            exe = Path(tmp) / "rt"
+            src.write_text("#include <assert.h>\n" + RT_STUB + _helper_c() + "\nint main(void) {\n"
+                           "    assert(muse_ui_voice_call_shows_builtin_avatar());\n"
+                           "    assert(muse_ui_avatar_personal_missing_uses_builtin(true, true, true));\n"
+                           "    return 0;\n}\n")
+            subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            *sanitizer_flags(), str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_call_resolves_to_builtin_not_blank(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "avatar.c"

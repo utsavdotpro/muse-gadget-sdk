@@ -38,6 +38,16 @@ bool muse_ui_dark(void);
 /* Personal avatar missing in a voice call: show the default renderer (never a black canvas). */
 bool muse_ui_avatar_personal_missing_uses_builtin(bool personal_source, bool personal_frame, bool in_call);
 
+#if CONFIG_MUSE_REALTIME_VOICE
+/* In a voice call the UI paints the default builtin avatar (not personal still/motion). */
+bool muse_ui_voice_call_shows_builtin_avatar(void);
+#else
+static inline bool muse_ui_voice_call_shows_builtin_avatar(void)
+{
+    return false;
+}
+#endif
+
 /* From any task: the brightness a running app asks for, 1 to 100, or 0 for
  * the person's own setting again. */
 void muse_ui_app_brightness(int pct);

@@ -103,6 +103,7 @@
 #endif
 #include "muse_voice.h"
 #include "muse_voice_call.h"
+#include "muse_aux_button_logic.h"
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
 #if CONFIG_MUSE_VIDEO
@@ -819,11 +820,7 @@ static void toggle_phone_setup(void)
  */
 static void aux_button(bool pressed, bool edge)
 {
-    static int held;
-    static bool swallow;
-    static bool hinted;
-    static int sleep_in;    /* ticks until a pending single press sleeps */
-    static bool call_interrupt_armed;   /* aux up in a call: short release interrupts, long hold still powers off */
+    static muse_aux_btn_state_t s;
     static char saved_caption[64];
     static bool saved_hint;
     static bool saved_owned;
@@ -833,35 +830,32 @@ static void aux_button(bool pressed, bool edge)
     static bool reset_armed;
 #endif
 
-    if (sleep_in && --sleep_in == 0) {
+    bool sleep_now = false;
+    muse_aux_btn_tick_sleep(&s, &sleep_now);
+    if (sleep_now) {
         set_asleep(true, muse_board->aux_button);
     }
     if (edge && pressed) {
         /* A press is activity: auto-sleep can't darken the screen, and slow
          * the input's polling, during a hold to power off. */
         muse_state_poke();
-        held = 0;
-        hinted = false;
 #if CONFIG_MUSE_REALTIME_VOICE
-        if (muse_voice_in_call()) {
-            call_interrupt_armed = true;
-            swallow = false;
-        } else
+        bool in_call = muse_voice_in_call();
+#else
+        bool in_call = false;
 #endif
-        swallow = muse_state_asleep();
+        muse_aux_press_actions_t act;
+        muse_aux_btn_press(&s, in_call, muse_state_asleep(), muse_passcode_locked(), &act);
 #if CONFIG_MUSE_BOARD_WXM_WG1200
         press_start_us = esp_timer_get_time();
         boot_triggered = false;
         reset_armed = false;
 #endif
-        if (swallow) {
+        if (act.wake) {
             set_asleep(false, muse_board->aux_button);
-        } else if (sleep_in) {
-            sleep_in = 0;
-            swallow = true;
-            if (!muse_passcode_locked()) {
-                toggle_phone_setup();
-            }
+        }
+        if (act.toggle_phone_setup) {
+            toggle_phone_setup();
         }
         return;
     }
@@ -871,18 +865,18 @@ static void aux_button(bool pressed, bool edge)
      * The reset waits for the release so the way to 10 s never triggers it. */
     if (pressed) {
         int64_t held_us = esp_timer_get_time() - press_start_us;
-        if (held_us >= 1500000 && !hinted) {
+        if (held_us >= 1500000 && !s.hinted) {
             uint32_t v = UINT32_MAX;
             muse_state_caption(saved_caption, sizeof(saved_caption), &v);
             saved_owned = muse_state_caption_is_owned();
             muse_state_poke();
             (void)muse_state_set_caption_owned("HOLD 5S: RESET MUSE / 10S: WEATHERXM");   /* a warning research activity never covers */
             wg1200_buzzer_beep(30);
-            hinted = true;
+            s.hinted = true;
         } else if (held_us >= 10000000 && !boot_triggered) {
             boot_triggered = true;
             reset_armed = false;
-            swallow = true;
+            s.swallow = true;
             muse_state_poke();
             (void)muse_state_set_caption_owned("BOOTING WEATHERXM...");
             wg1200_buzzer_beep(120);
@@ -900,7 +894,7 @@ static void aux_button(bool pressed, bool edge)
     }
     if (edge && !pressed && reset_armed) {
         reset_armed = false;
-        swallow = true;
+        s.swallow = true;
         muse_state_set_caption("RESETTING MUSE...");
         wg1200_buzzer_beep(120);
         muse_settings_set_device_token("", false);
@@ -909,57 +903,49 @@ static void aux_button(bool pressed, bool edge)
         return;
     }
 #endif
-    if (pressed && !swallow) {
+    if (pressed && !s.swallow) {
         if (!muse_board->power_off) {
             return;   /* no hold to power off: a press only sleeps */
         }
-        held++;
-        if (held == HINT_TICKS) {
+        muse_aux_press_actions_t hold;
+        muse_aux_btn_hold_tick(&s, true, &hold);
+        if (hold.power_off_hint) {
             uint32_t v = UINT32_MAX;
             muse_state_caption(saved_caption, sizeof(saved_caption), &v);
             saved_hint = muse_state_hint_pending();
             saved_owned = muse_state_caption_is_owned();
             (void)muse_state_set_caption_owned("Hold to power off");   /* a warning research activity never covers */
-            hinted = true;
-        } else if (held == LONG_TICKS) {
-            swallow = true;
+        } else if (hold.power_off) {
             power_off();
         }
         return;
     }
-    if (edge && !pressed && !swallow) {
-        if (hinted) {
+    if (edge && !pressed && !s.swallow) {
+        muse_aux_release_actions_t rel;
+#if CONFIG_MUSE_REALTIME_VOICE
+        bool in_call = muse_voice_in_call();
+        bool speaking = muse_voice_call_view() == MUSE_VOICE_VIEW_SPEAKING;
+#else
+        bool in_call = false;
+        bool speaking = false;
+#endif
+        muse_aux_btn_release(&s, in_call, speaking, &rel);
+        if (rel.restore_caption) {
             /* Let go early: cancel, and put back what was there, a hint as a hint. */
             if (saved_hint) {
                 muse_state_set_hint(saved_caption);
             } else if (saved_owned) {
-                /* Put back an owner's caption as an owner's: the setup instruction
-                 * stays uncovered by research after a cancelled hold. */
                 (void)muse_state_set_caption_owned("%s", saved_caption);
             } else {
                 muse_state_set_caption("%s", saved_caption);
             }
-        } else {
-#if CONFIG_MUSE_REALTIME_VOICE
-            if (call_interrupt_armed && muse_voice_in_call() && held < LONG_TICKS) {
-                if (muse_voice_call_view() == MUSE_VOICE_VIEW_SPEAKING) {
-                    muse_voice_call_barge_in();   /* same path as screen tap-to-interrupt */
-                }
-                call_interrupt_armed = false;
-            } else if (!muse_voice_in_call())
-#endif
-            {
-                sleep_in = DOUBLE_TICKS;
-            }
+        } else if (rel.call_barge_in) {
+            muse_voice_call_barge_in();   /* same path as screen tap-to-interrupt */
         }
+        muse_aux_btn_release_apply(&s, &rel);
     }
-#if CONFIG_MUSE_REALTIME_VOICE
-    if (edge && !pressed) {
-        call_interrupt_armed = false;
-    }
-#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
-    else if (edge && !pressed && hinted) {
+    else if (edge && !pressed && s.hinted) {
         if (saved_owned) {
             (void)muse_state_set_caption_owned("%s", saved_caption);
         } else {

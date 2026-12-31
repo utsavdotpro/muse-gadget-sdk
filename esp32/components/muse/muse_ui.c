@@ -866,12 +866,15 @@ static void face_bg_visibility(void)
     bool up = face_bg_up();
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-    bool hide_canvas = up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible);
+    bool hide_canvas;
 #if CONFIG_MUSE_REALTIME_VOICE
-    if (muse_voice_in_call() && !s_avatar_visible) {
-        hide_canvas = up;   /* default avatar paints the canvas; blank only with the face tile up */
-    }
+    if (muse_ui_voice_call_shows_builtin_avatar()) {
+        hide_canvas = up;
+    } else
 #endif
+    {
+        hide_canvas = up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible);
+    }
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, hide_canvas);
 #else
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
@@ -1225,6 +1228,12 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
     memset(buf->data + buf->header.stride * buf->header.h, LV_OPA_COVER,
            buf->header.stride / 2 * buf->header.h);
 #endif
+#if CONFIG_MUSE_REALTIME_VOICE
+    if (muse_ui_voice_call_shows_builtin_avatar()) {
+        muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+        return LV_RESULT_OK;
+    }
+#endif
     bool personal = false;
     for (int i = 0; i < STRIPS; i++) {
 #if CONFIG_MUSE_PIXEL_AVATAR
@@ -1273,7 +1282,7 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
         if (muse_ui_avatar_personal_missing_uses_builtin(muse_avatar_source() == MUSE_AVATAR_PERSONAL, false,
 #if CONFIG_MUSE_REALTIME_VOICE
-                                                         muse_voice_in_call()
+                                                         muse_ui_voice_call_shows_builtin_avatar()
 #else
                                                          false
 #endif
@@ -4278,14 +4287,24 @@ bool muse_ui_dark(void)
 
 bool muse_ui_avatar_personal_missing_uses_builtin(bool personal_source, bool personal_frame, bool in_call)
 {
+    if (in_call) {
+        return true;
+    }
     if (personal_frame) {
         return false;
     }
     if (!personal_source) {
         return true;
     }
-    return in_call;
+    return false;
 }
+
+#if CONFIG_MUSE_REALTIME_VOICE
+bool muse_ui_voice_call_shows_builtin_avatar(void)
+{
+    return muse_voice_in_call();
+}
+#endif
 
 /* A Live call or the gadget's own talk turn is on: no passcode lock until
  * the first screen-off after it ends. */
@@ -5721,12 +5740,17 @@ static void frame_tick_body(void)
         .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
     };
     bool render_builtin = true;
+#if CONFIG_MUSE_REALTIME_VOICE
+    bool call_builtin = muse_ui_voice_call_shows_builtin_avatar();
+#else
+    bool call_builtin = false;
+#endif
 #if MUSE_RING_BACKDROP
     bool behind = false;
 #endif
 #if CONFIG_MUSE_PIXEL_AVATAR
     bool pixel_drawn=false;
-    const muse_pixel_avatar_t *pixel=muse_pixel_avatar_acquire();
+    const muse_pixel_avatar_t *pixel=call_builtin ? NULL : muse_pixel_avatar_acquire();
     if(pixel) {
         uint32_t pixel_now=(uint32_t)(esp_timer_get_time()/1000);
         uint32_t happy_seq=muse_state_happy_seq();
@@ -5781,7 +5805,7 @@ static void frame_tick_body(void)
 #if CONFIG_MUSE_AVATAR_ANIMATIONS
     muse_avatar_motion_tick(&pose);
 #endif
-    const muse_avatar_image_t *personal = display_personal_avatar();
+    const muse_avatar_image_t *personal = call_builtin ? NULL : display_personal_avatar();
     if (personal) {
 #if CONFIG_MUSE_AVATAR_ANIMATIONS
         /* End the procedural speaking state when personal idle resumes, so
@@ -5831,8 +5855,7 @@ static void frame_tick_body(void)
     }
 #endif
 #if CONFIG_MUSE_REALTIME_VOICE
-    if (muse_voice_in_call() && !s_avatar_visible &&
-        muse_ui_avatar_personal_missing_uses_builtin(muse_avatar_source() == MUSE_AVATAR_PERSONAL, false, true)) {
+    if (call_builtin) {
         render_builtin = true;
         s_avatar_up = true;
     }
