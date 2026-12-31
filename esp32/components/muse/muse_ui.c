@@ -866,8 +866,13 @@ static void face_bg_visibility(void)
     bool up = face_bg_up();
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN,
-                    up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible));
+    bool hide_canvas = up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible);
+#if CONFIG_MUSE_REALTIME_VOICE
+    if (muse_voice_in_call() && !s_avatar_visible) {
+        hide_canvas = up;   /* default avatar paints the canvas; blank only with the face tile up */
+    }
+#endif
+    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, hide_canvas);
 #else
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
 #endif
@@ -1266,9 +1271,17 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
     }
     if (!personal) {
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-        if (muse_avatar_source() == MUSE_AVATAR_PERSONAL)
+        if (muse_ui_avatar_personal_missing_uses_builtin(muse_avatar_source() == MUSE_AVATAR_PERSONAL, false,
+#if CONFIG_MUSE_REALTIME_VOICE
+                                                         muse_voice_in_call()
+#else
+                                                         false
+#endif
+                                                         )) {
+            muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+        } else if (muse_avatar_source() == MUSE_AVATAR_PERSONAL) {
             memset(buf->data, 0, buf->header.stride * buf->header.h);
-        else
+        } else
 #endif
             muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
     }
@@ -4263,6 +4276,17 @@ bool muse_ui_dark(void)
     return s_dark;
 }
 
+bool muse_ui_avatar_personal_missing_uses_builtin(bool personal_source, bool personal_frame, bool in_call)
+{
+    if (personal_frame) {
+        return false;
+    }
+    if (!personal_source) {
+        return true;
+    }
+    return in_call;
+}
+
 /* A Live call or the gadget's own talk turn is on: no passcode lock until
  * the first screen-off after it ends. */
 static bool passcode_busy(void)
@@ -5804,6 +5828,13 @@ static void frame_tick_body(void)
 #endif
 #endif
 #if CONFIG_MUSE_PIXEL_AVATAR
+    }
+#endif
+#if CONFIG_MUSE_REALTIME_VOICE
+    if (muse_voice_in_call() && !s_avatar_visible &&
+        muse_ui_avatar_personal_missing_uses_builtin(muse_avatar_source() == MUSE_AVATAR_PERSONAL, false, true)) {
+        render_builtin = true;
+        s_avatar_up = true;
     }
 #endif
 #if MUSE_RING_BACKDROP

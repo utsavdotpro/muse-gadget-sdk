@@ -102,6 +102,7 @@
 #include "muse_latest_reply.h"
 #endif
 #include "muse_voice.h"
+#include "muse_voice_call.h"
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
 #if CONFIG_MUSE_VIDEO
@@ -822,6 +823,7 @@ static void aux_button(bool pressed, bool edge)
     static bool swallow;
     static bool hinted;
     static int sleep_in;    /* ticks until a pending single press sleeps */
+    static bool call_interrupt_armed;   /* aux up in a call: short release interrupts, long hold still powers off */
     static char saved_caption[64];
     static bool saved_hint;
     static bool saved_owned;
@@ -840,6 +842,12 @@ static void aux_button(bool pressed, bool edge)
         muse_state_poke();
         held = 0;
         hinted = false;
+#if CONFIG_MUSE_REALTIME_VOICE
+        if (muse_voice_in_call()) {
+            call_interrupt_armed = true;
+            swallow = false;
+        } else
+#endif
         swallow = muse_state_asleep();
 #if CONFIG_MUSE_BOARD_WXM_WG1200
         press_start_us = esp_timer_get_time();
@@ -932,9 +940,24 @@ static void aux_button(bool pressed, bool edge)
                 muse_state_set_caption("%s", saved_caption);
             }
         } else {
-            sleep_in = DOUBLE_TICKS;
+#if CONFIG_MUSE_REALTIME_VOICE
+            if (call_interrupt_armed && muse_voice_in_call() && held < LONG_TICKS) {
+                if (muse_voice_call_view() == MUSE_VOICE_VIEW_SPEAKING) {
+                    muse_voice_call_barge_in();   /* same path as screen tap-to-interrupt */
+                }
+                call_interrupt_armed = false;
+            } else if (!muse_voice_in_call())
+#endif
+            {
+                sleep_in = DOUBLE_TICKS;
+            }
         }
     }
+#if CONFIG_MUSE_REALTIME_VOICE
+    if (edge && !pressed) {
+        call_interrupt_armed = false;
+    }
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     else if (edge && !pressed && hinted) {
         if (saved_owned) {

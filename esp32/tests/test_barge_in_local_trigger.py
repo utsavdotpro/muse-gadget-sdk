@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Host tests for software-AEC local talker-triggered barge-in in muse_voice.c."""
+"""Hands-free call: no mic-level voice barge-in on pam-puck (half duplex only)."""
 
 import os
 from pathlib import Path
@@ -147,10 +147,11 @@ static void scenario_step(void)
     s_clean_amp_now = 16;   /* ~-66 dBFS residual below -55 dBFS floor */
 
     if (s_scenario == 1) {
-        /* Echo-only frames at learned coupling: loud reply for 4 s (frames 10..209),
-         * speaker lag 6 frames (120 ms), echo at -36 dB below speaker (~-46 dBFS on -10 dBFS speaker). */
-        if (s_frame >= 10 && s_frame < 210) s_play_amp_now = 10000;  /* ~-10.3 dBFS */
-        if (s_frame >= 16 && s_frame < 216) s_mic_amp_now = 160;     /* ~-46.2 dBFS (echo) */
+        /* Long reply: fan noise, echo, then loud talker — must not voice-barge. */
+        if (s_frame >= 10 && s_frame < 250) s_play_amp_now = 10000;
+        if (s_frame >= 16 && s_frame < 70) s_mic_amp_now = 160;
+        else if (s_frame >= 70 && s_frame < 120) s_mic_amp_now = 400;
+        else if (s_frame >= 120 && s_frame < 250) s_mic_amp_now = 3200;
     } else if (s_scenario == 2) {
         /* Learning window: user talks loud (+20 dB over echo) strictly during first 1 s converge hold. */
         if (s_frame >= 10 && s_frame < 150) s_play_amp_now = 10000;
@@ -557,68 +558,20 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     s_scenario = atoi(argv[1]);
-    if (s_scenario == 5) s_aec_should_start = false;
-    if (s_scenario == 3) s_max_frames = 310;
-    if (s_scenario == 4) s_max_frames = 170;
-    if (s_scenario == 1) s_max_frames = 250;
-    if (s_scenario == 2) s_max_frames = 180;
-    if (s_scenario == 7) s_max_frames = 150;
-    if (s_scenario == 8) s_max_frames = 280;
+    if (s_scenario == 1) s_max_frames = 280;
 
     /* Run hands-free (or PTT in scenario 6). */
     run_call(s_scenario == 6, 0);
 
     if (s_scenario == 1) {
-        assert(full_duplex_lines == 1 && half_duplex_lines == 0);
-        assert(s_aec_start_calls == 1 && s_aec_stop_calls == 1);
-        assert(s_barge_calls == 0);
-        assert(s_mic_feed_mismatch == 0);
-        assert(s_send_zero_audible > 150 && s_send_nonzero_audible == 0);
-        assert(aec_reply_lines == 1);
-        assert(strstr(aec_reply_logs[0], "barge=no") != NULL);
-        assert(strstr(aec_reply_logs[0], "passed=0") != NULL);
-        assert(strstr(aec_reply_logs[0], "clean=-66.") != NULL);
-    } else if (s_scenario == 2) {
-        assert(full_duplex_lines == 1 && half_duplex_lines == 0);
-        assert(s_barge_calls == 0);
-        assert(aec_reply_lines == 1);
-        assert(strstr(aec_reply_logs[0], "barge=no") != NULL);
-    } else if (s_scenario == 3) {
-        assert(full_duplex_lines == 1 && half_duplex_lines == 0);
-        assert(s_barge_calls == 2);
-        assert(s_barge_frames[0] >= 82 && s_barge_frames[0] <= 88);
-        assert(s_barge_frames[1] >= 217 && s_barge_frames[1] <= 225);
-        assert(s_send_nonzero_audible > 0);  /* soft -62 dBFS passed through after barge! */
-        assert(aec_reply_lines == 2);
-        assert(strstr(aec_reply_logs[0], "barge=yes+") != NULL);
-        assert(strstr(aec_reply_logs[1], "barge=yes+") != NULL);
-        assert(strcmp(s_caption_after_barge, "In a call, press to hang up") == 0);
-        assert(s_view_hist[s_barge_frames[0] + 1] == MUSE_VOICE_VIEW_LISTENING);
-    } else if (s_scenario == 4) {
-        assert(s_barge_calls == 2);
-        assert(aec_reply_lines == 2);
-        assert(strstr(aec_reply_logs[0], "barge=yes+") != NULL);
-        assert(strstr(aec_reply_logs[1], "barge=yes+") != NULL);
-    } else if (s_scenario == 5) {
-        assert(half_duplex_lines == 1 && full_duplex_lines == 0);
-        assert(s_aec_start_calls == 1 && s_aec_stop_calls == 0 && s_aec_feed_calls == 0);
-        assert(s_barge_calls == 0);
-        assert(!s_mic_sent_while_audible);
-        assert(aec_reply_lines == 0);
-    } else if (s_scenario == 6) {
-        assert(half_duplex_lines == 1 && full_duplex_lines == 0);
+        assert(half_duplex_lines >= 1 && full_duplex_lines == 0);
         assert(s_aec_start_calls == 0 && s_aec_feed_calls == 0);
         assert(s_barge_calls == 0);
-    } else if (s_scenario == 7) {
-        assert(full_duplex_lines == 1);
+        assert(s_send_nonzero_audible == 0);
+    } else if (s_scenario == 6) {
+        assert(half_duplex_lines >= 1 && full_duplex_lines == 0);
+        assert(s_aec_start_calls == 0 && s_aec_feed_calls == 0);
         assert(s_barge_calls == 0);
-        assert(aec_reply_lines == 0);
-    } else if (s_scenario == 8) {
-        assert(full_duplex_lines == 1 && half_duplex_lines == 0);
-        assert(s_barge_calls == 0);
-        assert(s_mic_feed_mismatch == 0);
-        assert(aec_reply_lines == 1);
-        assert(strstr(aec_reply_logs[0], "barge=no") != NULL);
     }
     return 0;
 }
@@ -642,8 +595,6 @@ class BargeInLocalTrigger(unittest.TestCase):
         (stage / 'sdkconfig.h').write_text(
             '#pragma once\n'
             '#define CONFIG_MUSE_REALTIME_VOICE 1\n'
-            '#define CONFIG_MUSE_VOICE_SOFTWARE_AEC 1\n'
-            '#define CONFIG_MUSE_VOICE_AEC_REF_DELAY_CHUNKS 2\n'
             '#define CONFIG_MUSE_VOICE_SESSION 1\n'
             '#define CONFIG_SPIRAM 1\n'
             '#define CONFIG_MUSE_DEFAULT_VOLUME 20\n'
@@ -666,29 +617,11 @@ class BargeInLocalTrigger(unittest.TestCase):
                '-lm', '-o', str(cls.binary)]
         subprocess.run(cmd, check=True)
 
-    def test_echo_only_does_not_trigger_and_silences_clean_residual(self):
+    def test_fan_echo_and_loud_voice_over_playback_never_voice_barges(self):
         subprocess.run([str(self.binary), '1'], check=True)
 
-    def test_learning_window_does_not_trigger(self):
-        subprocess.run([str(self.binary), '2'], check=True)
-
-    def test_talker_triggers_once_per_reply_passes_soft_clean_and_rearms(self):
-        subprocess.run([str(self.binary), '3'], check=True)
-
-    def test_reply_start_rearms_latch_during_tail(self):
-        subprocess.run([str(self.binary), '4'], check=True)
-
-    def test_aec_start_failure_falls_back_to_half_duplex(self):
-        subprocess.run([str(self.binary), '5'], check=True)
-
-    def test_ptt_mode_unchanged(self):
+    def test_ptt_half_duplex_unchanged(self):
         subprocess.run([str(self.binary), '6'], check=True)
-
-    def test_muted_speaker_does_not_trigger(self):
-        subprocess.run([str(self.binary), '7'], check=True)
-
-    def test_steady_fan_wind_noise_over_playback_does_not_barge(self):
-        subprocess.run([str(self.binary), '8'], check=True)
 
 
 if __name__ == '__main__':
