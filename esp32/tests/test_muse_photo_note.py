@@ -146,10 +146,13 @@ class PhotoNoteWiring(unittest.TestCase):
 
     def test_voice_task_takes_it_at_a_press_and_waits_before_the_end(self):
         voice = (MUSE / 'muse_voice.c').read_text()
-        # Begun right after the note goes live, for a press only (not a wake
-        # word note, nor one recorded to send later).
         record = voice[voice.index('static bool record(bool seeded'):]
-        self.assertRegex(record, r'go_live\(\);\n    \}\n#if CONFIG_MUSE_PHOTO_NOTES\n.*\n    muse_photo_note_begin\(s_live && !seeded\);')
+        record = record[: record.index('bool heard = false')]
+        self.assertIn('muse_photo_note_begin(!seeded);', record)
+        finish = voice[voice.index('static bool finish_note(void)'):]
+        finish = finish[: finish.index('static bool can_record')]
+        self.assertIn('muse_photo_note_wait();', finish)
+        self.assertNotRegex(finish, r'if \(s_live\) \{\s*muse_photo_note_wait')
 
     def test_nothing_else_takes_or_sends_a_photo(self):
         users = {}

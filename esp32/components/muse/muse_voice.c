@@ -1739,14 +1739,28 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
     s_live = s_tried = false;
 #if OPUS_NOTE
     /* Record locally; one POST /chat/stream on release (no chunked live upload). */
+#if CONFIG_MUSE_PHOTO_NOTES
+    /* Photo notes need a note id at the press: open the turn without sending audio yet. */
+    if (!seeded && muse_settings_photo_notes() && muse_chat_ready() && !s_held_count) {
+        muse_chat_turn_begin();
+        s_live = s_tried = true;
+        s_sent = 0;
+        opus_dec_reset();
+        s_opus_live_synced = true;
+    }
+#endif
 #else
     if (!HAVE_REC || (muse_chat_ready() && !s_held_count)) {
         go_live();
     }
 #endif
 #if CONFIG_MUSE_PHOTO_NOTES
-    /* A photo at the press, for a note the person's press started that goes now. */
+    /* A photo at the press, for a note the person's press started. */
+#if OPUS_NOTE
+    muse_photo_note_begin(!seeded);
+#else
     muse_photo_note_begin(s_live && !seeded);
+#endif
     const char *photo = muse_photo_note_label();
     if (photo) {
         muse_state_set_caption("%s", photo);
@@ -3087,9 +3101,7 @@ static bool finish_note(void)
 {
     bool delivered;
 #if CONFIG_MUSE_PHOTO_NOTES
-    if (s_live) {
-        muse_photo_note_wait();   /* the press's photo goes up with the note's end */
-    }
+    muse_photo_note_wait();   /* the press's photo goes up with the note's end */
 #endif
 #if HOLD_NOTES
     if (HAVE_REC) {
@@ -3103,7 +3115,7 @@ static bool finish_note(void)
             if (muse_chat_ready()) {
                 if (!s_live) {
                     muse_chat_turn_begin();
-                    s_live = true;
+                    s_live = s_tried = true;
                     s_sent = 0;
                 }
                 opus_dec_reset();

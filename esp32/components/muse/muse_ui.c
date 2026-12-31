@@ -865,14 +865,7 @@ static void face_bg_visibility(void)
     }
     bool up = face_bg_up();
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
-#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-    /* Hide Pixel Muse only while a personal still/clip is on the canvas; if sync
-     * or animation is unavailable, fall back to the default avatar on the canvas. */
-    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN,
-                    up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && s_avatar_visible));
-#else
-    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
-#endif
+    lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* face background up: nothing on the canvas */
 }
 
 static float s_level;
@@ -1267,12 +1260,7 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
 #endif
     }
     if (!personal) {
-#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
-        if (muse_avatar_source() == MUSE_AVATAR_PERSONAL)
-            memset(buf->data, 0, buf->header.stride * buf->header.h);
-        else
-#endif
-            muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+        muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
     }
 #else
     muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
