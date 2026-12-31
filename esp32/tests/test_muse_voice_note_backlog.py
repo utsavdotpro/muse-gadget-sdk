@@ -408,7 +408,7 @@ int main(void)
 #define MUSE_AUDIO_RATE 16000
 #define MG_OPUS_FRAME_SAMPLES 320
 #define MUSE_OFFLINE_PACKET_BYTES 30
-#define MAX_SECS 180
+#define MAX_SECS 30
 #define MAX_FRAMES (MUSE_AUDIO_RATE * MAX_SECS)
 #define OPUS_PACKET_BYTES MUSE_OFFLINE_PACKET_BYTES
 #define OPUS_SEG_SECS 30
@@ -451,13 +451,12 @@ static size_t mg_opus_encode_bytes(mg_opus_enc_t *e, const int16_t *pcm, uint8_t
 }
 """ + cap_fn + "\n" + alloc_fn + "\n" + store_fn + r"""
 int main(void) {
-    /* Guard: 3-minute Opus fits in 6 x 45,000 B = 270,000 B (< 15s PCM 480 KB, << 30s PCM 960 KB). */
-    assert(OPUS_SEG_COUNT == 6 && OPUS_SEG_BYTES == 45000);
-    assert(OPUS_SEG_COUNT * OPUS_SEG_BYTES == 270000);
+    /* Pam cap: one 30 s segment (45,000 B), not six. */
+    assert(OPUS_SEG_COUNT == 1 && OPUS_SEG_BYTES == 45000);
     assert(OPUS_SEG_BYTES <= 48 * 1024);
 
-    /* Even with severely fragmented PSRAM (largest block only 48 KiB), all 180s allocates. */
-    available = 270000 + REC_PSRAM_RESERVE;
+    /* Even with fragmented PSRAM (largest block only 48 KiB), the 30 s segment allocates. */
+    available = OPUS_SEG_BYTES + REC_PSRAM_RESERVE;
     largest = 48 * 1024;
     race = false;
     for (size_t i = 0; i < OPUS_SEG_COUNT; i++) {
@@ -467,7 +466,7 @@ int main(void) {
     assert(s_opus_alloc_segs == OPUS_SEG_COUNT && s_rec_capacity == MAX_FRAMES);
     assert(available == REC_PSRAM_RESERVE);
 
-    /* Encode all 9,000 frames (180 s) across all 6 segments and verify packet order. */
+    /* Encode all 1,500 frames (30 s) and verify packet order. */
     int16_t pcm[MG_OPUS_FRAME_SAMPLES];
     for (size_t p = 0; p < OPUS_NOTE_MAX_PACKETS; p++) {
         pcm[0] = (int16_t)p;
@@ -497,7 +496,7 @@ int main(void) {
 }
 """)
 
-    def test_opus_stream_feed_and_offline_queue_180s(self) -> None:
+    def test_opus_stream_feed_and_offline_queue(self) -> None:
         src = (ROOT / "components/muse/muse_voice.c").read_text()
         pkt_at = self.function(src, "static const uint8_t *opus_pkt_at(")
         feed_rest = self.function(src, "static feed_t feed_rest_opus(")
@@ -647,6 +646,7 @@ int main(void) {
     return 0;
 }
 """)
+
 
 
 if __name__ == "__main__":

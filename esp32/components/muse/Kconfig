@@ -117,9 +117,9 @@ menu "Muse"
         depends on !MUSE_VOICE_NOTE_TOGGLE && !MUSE_WAKEWORD_ENABLE
         default n
         help
-            With CONFIG_MUSE_PAM_OFFLINE_NOTES enabled, records up to 180 s
-            as six 45 KB 12 kb/s Opus segments (270 KB total, vs 5.76 MB PCM)
-            while yielding avatar playback and streaming live when online.
+            With CONFIG_MUSE_PAM_OFFLINE_NOTES enabled, records up to 30 s
+            as one 45 KB 12 kb/s Opus segment while yielding avatar playback;
+            the whole note uploads once on release when online.
             Without offline Opus, grows buffered PCM up to 30 s when PSRAM
             headroom permits. Notes may cap earlier under memory pressure.
 

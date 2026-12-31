@@ -478,10 +478,10 @@ typedef struct fake_stream *StreamBufferHandle_t;
         self.assert_sent(self.record(pcm[:30 * self.MIC], 30000, long=True), pcm[:30 * self.MIC])
         self.assert_sent(self.record(pcm, 30000, release=False, long=True), pcm[:35 * self.MIC])
 
-    def test_opus_long_note_streams_three_minutes_and_caps_at_185(self):
-        pcm = pcm_bytes(185 * self.MIC + 3200, 11)
-        self.assert_sent(self.record(pcm[:180 * self.MIC], 120000, opus_long=True), pcm[:180 * self.MIC])
-        self.assert_sent(self.record(pcm, 120000, release=False, opus_long=True), pcm[:185 * self.MIC])
+    def test_opus_long_note_streams_thirty_seconds_and_caps_at_32(self):
+        pcm = pcm_bytes(32 * self.MIC + 3200, 11)
+        self.assert_sent(self.record(pcm[:30 * self.MIC], 120000, opus_long=True), pcm[:30 * self.MIC])
+        self.assert_sent(self.record(pcm, 120000, release=False, opus_long=True), pcm[:32 * self.MIC])
 
 
 

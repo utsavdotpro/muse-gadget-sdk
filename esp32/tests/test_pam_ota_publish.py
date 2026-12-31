@@ -91,7 +91,7 @@ class PublishPamPuckTest(unittest.TestCase):
 
     def test_read_release_version_uses_the_esp32_dir(self) -> None:
         # The path is relative to the esp32 directory, never the cwd.
-        self.assertEqual(pub.read_release_version(ROOT), "1.1.0")
+        self.assertEqual(pub.read_release_version(ROOT), "1.1.1")
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(pub.PublishError):
                 pub.read_release_version(Path(tmp))

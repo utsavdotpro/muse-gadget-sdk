@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define MUSE_OFFLINE_PACKET_BYTES 30
-#define MUSE_OFFLINE_MAX_FRAMES (16000u * 180u)
+#define MUSE_OFFLINE_MAX_FRAMES (16000u * 30u)
 
 bool muse_offline_init(void (*feed)(void));
 unsigned muse_offline_count(void);

@@ -866,8 +866,10 @@ static void face_bg_visibility(void)
     bool up = face_bg_up();
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
 #if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
+    /* Hide Pixel Muse only while a personal still/clip is on the canvas; if sync
+     * or animation is unavailable, fall back to the default avatar on the canvas. */
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN,
-                    up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && !s_avatar_visible));
+                    up || (muse_avatar_source() == MUSE_AVATAR_PERSONAL && s_avatar_visible));
 #else
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
 #endif
