@@ -4302,7 +4302,11 @@ bool muse_ui_avatar_personal_missing_uses_builtin(bool personal_source, bool per
 #if CONFIG_MUSE_REALTIME_VOICE
 bool muse_ui_voice_call_shows_builtin_avatar(void)
 {
+#if CONFIG_MUSE_AVATAR_PERSONAL_FIRST
     return muse_voice_in_call();
+#else
+    return false;
+#endif
 }
 #endif
 

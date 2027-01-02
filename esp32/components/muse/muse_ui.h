@@ -39,7 +39,7 @@ bool muse_ui_dark(void);
 bool muse_ui_avatar_personal_missing_uses_builtin(bool personal_source, bool personal_frame, bool in_call);
 
 #if CONFIG_MUSE_REALTIME_VOICE
-/* In a voice call the UI paints the default builtin avatar (not personal still/motion). */
+/* Personal-first builds (Pam): a voice call paints the still default builtin avatar. */
 bool muse_ui_voice_call_shows_builtin_avatar(void);
 #else
 static inline bool muse_ui_voice_call_shows_builtin_avatar(void)
