@@ -47,13 +47,14 @@ class PamUiRotationTest(unittest.TestCase):
         self.assertIn("config MUSE_PAM_UI_ROTATION", kconfig)
         block = kconfig[kconfig.index("config MUSE_PAM_UI_ROTATION") :]
         block = block[: block.index("\n    config ")]
-        self.assertIn("depends on MUSE_BOARD_WAVESHARE_S3_175C && !MUSE_SCREEN_ROTATION", block)
+        self.assertIn("depends on MUSE_BOARD_WAVESHARE_S3_175C && !MUSE_SCREEN_ROTATION && !MUSE_VIDEO", block)
         self.assertIn("range 0 3", block)
         self.assertIn("default 0", block)
 
         pam_cfg = (ROOT / "devices/sdkconfig.pam-puck").read_text()
         matches = re.findall(r"^CONFIG_MUSE_PAM_UI_ROTATION=(\d+)$", pam_cfg, re.M)
         self.assertEqual(matches, ["1"])
+        self.assertNotIn("CONFIG_MUSE_VIDEO=y", pam_cfg)
 
     def test_board_and_touch_central_wiring(self):
         # Waveshare 1.75C must stay in native BSP-verified upright mode (MADCTL 0x00,

@@ -556,7 +556,7 @@ menu "Muse"
 
     config MUSE_PAM_UI_ROTATION
         int "Fixed UI rotation in 90-degree clockwise steps (Pam puck)"
-        depends on MUSE_BOARD_WAVESHARE_S3_175C && !MUSE_SCREEN_ROTATION
+        depends on MUSE_BOARD_WAVESHARE_S3_175C && !MUSE_SCREEN_ROTATION && !MUSE_VIDEO
         range 0 3
         default 0
         help
@@ -565,7 +565,9 @@ menu "Muse"
             CO5300 panel in its native BSP-verified MADCTL 0x00, gap (6, 0)
             mode with TE sync enabled) plus a single indev coordinate
             transform in muse_touch.c. Individual screens and widgets are
-            unchanged. 0 keeps the normal upright orientation (buttons right).
+            unchanged. Excludes MUSE_VIDEO because direct draw_frame/draw_windows
+            writes bypass band rotation and would appear unrotated.
+            0 keeps the normal upright orientation (buttons right).
             1 rotates the UI 90 degrees clockwise (turn the puck 90 degrees
             counterclockwise so both buttons sit on top). 2 is upside down.
             3 rotates the UI 90 degrees counterclockwise (turn the puck 90
