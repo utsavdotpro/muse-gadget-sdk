@@ -266,6 +266,20 @@ this new command and real puck behavior remain unverified.
 
 [Status mock (example data only)](pam-work-status-mock.svg).
 
+## Done-cards
+
+`pam.done_card` (`CONFIG_MUSE_PAM_DONE_CARD`) takes typed `type`
+(`money_out`, `money_in`, `message_sent`, `reminder_set`, `done`, `failed`),
+`main` (1-24 printable ASCII chars) and optional `subline` (0-40 chars; a
+middle dot shows as `|` and an em dash as `-`, any other non-ASCII is
+refused). A refused payload changes nothing. Eyebrow, colours, icon and sound
+come from `type`. The card shows for 4 s over Home, Latest Reply or Status, and
+a tap dismisses it to the screen under it. During a call, recording, PIN lock,
+sleep, Settings, pairing or the update confirm the latest card waits up to 60 s
+(a newer one replaces it). It never writes a Latest Reply entry. Sound uses the
+app-tone mechanism, built only with `CONFIG_CAPABILITIES_REGISTRY`, so the puck
+build is silent for now.
+
 ## Personal animation
 
 Follow [avatar-sources.md](avatar-sources.md#phone-animation-development-preview)

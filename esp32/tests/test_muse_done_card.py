@@ -1,0 +1,164 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Licensed under the Apache License, Version 2.0.
+
+"""Compile the pure done-card logic (muse_done_card.h) and check its seams."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MUSE = ROOT / "components/muse"
+
+HARNESS = r'''
+#include <assert.h>
+#include <stdio.h>
+#include "muse_done_card.h"
+
+static muse_done_card_t card(const char *type, const char *m, const char *s) {
+    muse_done_card_t c;
+    assert(muse_done_card_parse(type, m, s, &c) == MUSE_DONE_OK);
+    return c;
+}
+static muse_done_err_t parse(const char *t, const char *m, const char *s) {
+    muse_done_card_t c;
+    return muse_done_card_parse(t, m, s, &c);
+}
+static const muse_done_guards_t FREE = {0};
+
+int main(void) {
+    /* validation */
+    assert(parse("bogus", "x", "") == MUSE_DONE_BAD_TYPE);
+    assert(parse(NULL, "x", "") == MUSE_DONE_BAD_TYPE);
+    assert(parse("done", "", "") == MUSE_DONE_BAD_MAIN);
+    assert(parse("done", NULL, "") == MUSE_DONE_BAD_MAIN);
+    assert(parse("done", "123456789012345678901234", "") == MUSE_DONE_OK);      /* 24 */
+    assert(parse("done", "1234567890123456789012345", "") == MUSE_DONE_BAD_MAIN); /* 25 */
+    assert(parse("done", "\xe2\x82\xb9" "500", "") == MUSE_DONE_BAD_MAIN);       /* rupee */
+    assert(parse("done", "\xe2\x88\x92" "500", "") == MUSE_DONE_BAD_MAIN);       /* typographic minus */
+    assert(parse("done", "\xf0\x9f\x98\x80", "") == MUSE_DONE_BAD_MAIN);         /* emoji */
+    assert(parse("done", "a\nb", "") == MUSE_DONE_BAD_MAIN);
+    assert(parse("done", "a\x7f", "") == MUSE_DONE_BAD_MAIN);
+    assert(parse("done", "a\xc2\xb7" "b", "") == MUSE_DONE_BAD_MAIN);            /* no mapping in main */
+    assert(parse("done", "-INR 500", NULL) == MUSE_DONE_OK);
+    assert(parse("done", "x", "1234567890123456789012345678901234567890") == MUSE_DONE_OK);  /* 40 */
+    assert(parse("done", "x", "12345678901234567890123456789012345678901") == MUSE_DONE_BAD_SUBLINE);
+    assert(parse("done", "x", "caf\xc3\xa9") == MUSE_DONE_BAD_SUBLINE);
+    assert(parse("done", "x", "a\tb") == MUSE_DONE_BAD_SUBLINE);
+    muse_done_card_t c = card("money_out", "x", "UPI \xc2\xb7 Zomato \xe2\x80\x94 ok");
+    assert(!strcmp(c.subline, "UPI | Zomato - ok") && c.type == MUSE_DONE_MONEY_OUT);
+    /* 40 mapped characters fit although the UTF-8 is longer */
+    char forty[128] = "";
+    for (int i = 0; i < 20; i++) strcat(forty, "a\xc2\xb7");
+    assert(parse("done", "x", forty) == MUSE_DONE_OK);
+    muse_done_card_t keep = card("done", "keep", "");
+    assert(parse("nope", "x", "") != MUSE_DONE_OK && !strcmp(keep.main, "keep"));
+    for (int t = 0; t < MUSE_DONE_TYPES; t++) assert(parse(MUSE_DONE_STYLE[t].name, "x", "") == MUSE_DONE_OK);
+
+    /* show 4000 ms, then hide */
+    muse_done_ctl_t k = {0};
+    muse_done_card_t a = card("done", "A", ""), b = card("failed", "B", "");
+    assert(muse_done_tick(&k, &FREE, 0) == MUSE_DONE_NONE);
+    muse_done_receive(&k, &a, 1000);
+    assert(muse_done_tick(&k, &FREE, 1000) == MUSE_DONE_SHOW && !strcmp(k.next.main, "A"));
+    assert(muse_done_tick(&k, &FREE, 4999) == MUSE_DONE_NONE && k.showing);
+    assert(muse_done_tick(&k, &FREE, 5000) == MUSE_DONE_HIDE && !k.showing);
+    assert(muse_done_tick(&k, &FREE, 5001) == MUSE_DONE_NONE);
+
+    /* a newer card replaces the showing one and restarts the timer */
+    muse_done_receive(&k, &a, 10000);
+    assert(muse_done_tick(&k, &FREE, 10000) == MUSE_DONE_SHOW);
+    muse_done_receive(&k, &b, 13000);
+    assert(muse_done_tick(&k, &FREE, 13000) == MUSE_DONE_SHOW && !strcmp(k.next.main, "B"));
+    assert(muse_done_tick(&k, &FREE, 16999) == MUSE_DONE_NONE);
+    assert(muse_done_tick(&k, &FREE, 17000) == MUSE_DONE_HIDE);
+
+    /* tap dismisses: the overlay goes and no later HIDE fires */
+    muse_done_receive(&k, &a, 20000);
+    muse_done_tick(&k, &FREE, 20000);
+    muse_done_dismiss(&k);
+    assert(!k.showing && muse_done_tick(&k, &FREE, 25000) == MUSE_DONE_NONE);
+
+    /* each suppress state queues the latest card only, shown when free */
+    muse_done_guards_t blocks[5] = { {.in_call = 1}, {.recording = 1}, {.locked = 1}, {.asleep = 1},
+                                     {.screen_ineligible = 1} };
+    for (int i = 0; i < 5; i++) {
+        muse_done_ctl_t q = {0};
+        muse_done_receive(&q, &a, 100000);
+        assert(muse_done_tick(&q, &blocks[i], 100010) == MUSE_DONE_NONE && !q.showing && q.pending);
+        muse_done_receive(&q, &b, 100500);    /* newer replaces: max 1 */
+        assert(muse_done_tick(&q, &blocks[i], 101000) == MUSE_DONE_NONE);
+        assert(muse_done_tick(&q, &FREE, 150000) == MUSE_DONE_SHOW && !strcmp(q.next.main, "B"));
+        assert(!q.pending);
+        /* a block that starts under a showing card takes it down, and it is not re-queued */
+        assert(muse_done_tick(&q, &blocks[i], 150100) == MUSE_DONE_HIDE);
+        assert(muse_done_tick(&q, &FREE, 150200) == MUSE_DONE_NONE);
+    }
+
+    /* 60 s expiry from receipt */
+    muse_done_ctl_t e = {0};
+    muse_done_receive(&e, &a, 1000);
+    assert(muse_done_tick(&e, &blocks[0], 61000) == MUSE_DONE_NONE && e.pending);
+    assert(muse_done_tick(&e, &FREE, 61001) == MUSE_DONE_NONE && !e.pending && !e.showing);
+    muse_done_receive(&e, &a, 1000);
+    assert(muse_done_tick(&e, &FREE, 61000) == MUSE_DONE_SHOW);       /* exactly 60 s: still shown */
+    /* clock wrap */
+    muse_done_receive(&e, &a, 0xFFFFFF00u);
+    assert(muse_done_tick(&e, &FREE, 0x100u) == MUSE_DONE_SHOW);
+    muse_done_forget(&e);
+    assert(!e.showing && !e.pending);
+
+    /* sound per type: notes, mute */
+    assert(muse_done_note_due(MUSE_DONE_MONEY_IN, 0, 0, false) == 0);
+    assert(muse_done_note_due(MUSE_DONE_MONEY_IN, 1, 89, false) == -1);
+    assert(muse_done_note_due(MUSE_DONE_MONEY_IN, 1, 90, false) == 1);
+    assert(MUSE_DONE_STYLE[MUSE_DONE_MONEY_IN].note[1].hz > MUSE_DONE_STYLE[MUSE_DONE_MONEY_IN].note[0].hz);
+    assert(muse_done_note_due(MUSE_DONE_REMINDER_SET, 1, 90, false) == 1);
+    const int single[] = { MUSE_DONE_MONEY_OUT, MUSE_DONE_MESSAGE_SENT, MUSE_DONE_DONE, MUSE_DONE_FAILED };
+    for (int i = 0; i < 4; i++) {
+        assert(muse_done_note_due(single[i], 0, 0, false) == 0);
+        assert(muse_done_note_due(single[i], 1, 500, false) == -1);
+        assert(MUSE_DONE_STYLE[single[i]].note[0].ms == 180);
+    }
+    assert(MUSE_DONE_STYLE[MUSE_DONE_MONEY_OUT].note[0].hz < 200 && MUSE_DONE_STYLE[MUSE_DONE_FAILED].note[0].hz < 200);
+    for (int t = 0; t < MUSE_DONE_TYPES; t++) assert(muse_done_note_due(t, 0, 1000, true) == -1);
+    puts("ok");
+    return 0;
+}
+'''
+
+
+class DoneCardTest(unittest.TestCase):
+    def test_logic(self):
+        with tempfile.TemporaryDirectory() as name:
+            src = Path(name) / "h.c"
+            src.write_text(HARNESS)
+            exe = Path(name) / "h"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-fsanitize=address,undefined",
+                            f"-I{MUSE}", str(src), "-o", str(exe)], check=True)
+            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "ok")
+
+    def test_card_never_touches_replies(self):
+        for f in ("muse_done_card.c", "muse_done_card.h", "muse_done_card_ui.h"):
+            text = (MUSE / f).read_text()
+            for banned in ("latest_reply", "muse_review", "muse_chat", "silent_status"):
+                self.assertNotIn(banned, text, f)
+
+    def test_handler_is_typed_only(self):
+        app = (ROOT / "main/app.c").read_text()
+        start = app.index('if (strcmp(command, "pam.done_card")')
+        handler = app[start:app.index("#endif", start)]
+        self.assertIn("muse_done_card_receive", handler)
+        for banned in ("reply", "muse_chat", "review"):
+            self.assertNotIn(banned, handler)
+
+    def test_registered_only_when_enabled(self):
+        text = (ROOT / "main/noise_control.cpp").read_text()
+        i = text.index('"pam.done_card"')
+        self.assertIn("#if CONFIG_MUSE_PAM_DONE_CARD", text[i - 900:i])
+
+
+if __name__ == "__main__":
+    unittest.main()
