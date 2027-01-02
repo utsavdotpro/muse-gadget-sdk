@@ -95,7 +95,7 @@ static std::atomic<bool> s_turn_active{false};
 static std::atomic<bool> s_incoming{false};
 static std::atomic<bool> s_incoming_used{true};
 static char s_reply_shown[EV_TEXT];
-static int64_t s_last_seq, s_last_row_seq, s_last_user_seq, s_marks[4];
+static int64_t s_last_seq, s_last_row_seq, s_last_user_seq, s_marks[7];
 static bool psram_fails;
 static void *psram_alloc(size_t n) { return psram_fails ? nullptr : malloc(n); }
 static muse_presence_t presence = MUSE_PRESENCE_UNKNOWN;
@@ -113,7 +113,7 @@ static char last_caption[EV_TEXT];
 static int done_events;
 static int64_t clock_us = 12345;
 static char done_text[EV_TEXT], console_type[32], console_fields[128];
-enum mark_t { M_TEXT, M_DONE, M_SENT, M_MP3 };
+enum mark_t { M_TEXT, M_DONE, M_SENT, M_MP3, M_RELEASE, M_HEARD, M_LOCAL, M_COUNT };
 static void mark(mark_t) {}
 static int mp3_inits;   /* tts_speak() resets the decoder for each spoken message */
 extern "C" void mp3dec_init(mp3dec_t *dec) { memset(dec, 0, sizeof(*dec)); mp3_inits++; }
