@@ -45,11 +45,17 @@ static const icon_t ICON[MUSE_DONE_TYPES] = {
     [MUSE_DONE_FAILED]       = { { ST(X1, false), ST(X2, false) }, 0 },
 };
 
-/* Built-in Montserrat sizes only (the puck builds no larger font: a 48 px one is ~94 KB of flash). */
-static const lv_font_t *const MAIN_LADDER[] = { &lv_font_montserrat_28, &lv_font_montserrat_20,
+/* Headline ladder: the card-charset subset Montserrat at 56/44/36 px (2 bpp, ~45 KiB of flash in all),
+ * then the built-in 28/20/16/14 as the fallback rungs. The subset rungs are skipped for text with a
+ * character outside the subset (muse_done_text_in_subset), which would draw as tofu. */
+extern const lv_font_t muse_font_done_56, muse_font_done_44, muse_font_done_36;
+#define MAIN_SUBSET_RUNGS 3
+static const lv_font_t *const MAIN_LADDER[] = { &muse_font_done_56, &muse_font_done_44, &muse_font_done_36,
+                                                &lv_font_montserrat_28, &lv_font_montserrat_20,
                                                 &lv_font_montserrat_16, &lv_font_montserrat_14 };
-static const lv_font_t *const SUB_LADDER[] = { &lv_font_montserrat_20, &lv_font_montserrat_16,
-                                               &lv_font_montserrat_14 };
+static const lv_font_t *const SUB_LADDER[] = { &lv_font_montserrat_28, &lv_font_montserrat_20,
+                                               &lv_font_montserrat_16, &lv_font_montserrat_14 };
+#define LADDER_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static muse_done_ctl_t s_ctl;   /* under s_lock */
@@ -109,7 +115,7 @@ static lv_obj_t *label(lv_obj_t *parent, int w)
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_width(l, w);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOT);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
     return l;
 }
@@ -119,6 +125,8 @@ void muse_done_card_build(lv_obj_t *parent, int w, int h)
     s_w = w;
     s_h = h;
     s_root = plain(parent, w, h);
+    /* a swipe that starts on the card is a tap on it: never a scroll or gesture for the screen under */
+    lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SCROLL_CHAIN);
     lv_obj_center(s_root);
     lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
@@ -161,9 +169,10 @@ void muse_done_card_build(lv_obj_t *parent, int w, int h)
     lv_obj_set_style_text_opa(s_sub, 184, 0);      /* ~72% */
 }
 
-static const lv_font_t *fit(const char *text, const lv_font_t *const *ladder, int n, int width)
+/* The first rung (from `first`) whose one-line width fits, else the last. */
+static const lv_font_t *fit(const char *text, const lv_font_t *const *ladder, int first, int n, int width)
 {
-    for (int i = 0; i < n; i++) {
+    for (int i = first; i < n; i++) {
         lv_point_t sz;
         lv_text_get_size(&sz, text, ladder[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         if (sz.x <= width) return ladder[i];
@@ -189,10 +198,11 @@ static void draw(const muse_done_card_t *c)
     lv_obj_set_style_text_color(s_eyebrow, accent, 0);
     place(s_eyebrow, 66);
     lv_label_set_text(s_main, c->main);
-    lv_obj_set_style_text_font(s_main, fit(c->main, MAIN_LADDER, 4, sc(380)), 0);
+    lv_obj_set_style_text_font(s_main, fit(c->main, MAIN_LADDER, muse_done_text_in_subset(c->main) ? 0 : MAIN_SUBSET_RUNGS,
+                                                       LADDER_LEN(MAIN_LADDER), sc(380)), 0);
     place(s_main, 282);
     lv_label_set_text(s_sub, c->subline);
-    lv_obj_set_style_text_font(s_sub, fit(c->subline, SUB_LADDER, 3, sc(330)), 0);
+    lv_obj_set_style_text_font(s_sub, fit(c->subline, SUB_LADDER, 0, LADDER_LEN(SUB_LADDER), sc(330)), 0);
     place(s_sub, 352);
 
     /* the 64 px icon box, centred in the badge (sc() scales the points too) */

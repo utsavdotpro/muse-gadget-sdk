@@ -32,9 +32,9 @@
 #endif
 #if CONFIG_MUSE_PAM_WORK_STATUS
 #include "muse_work_status.h"
+#endif
 #if CONFIG_MUSE_PAM_DONE_CARD
 #include "muse_done_card_ui.h"
-#endif
 #endif
 #if CONFIG_MUSE_PAM_HOME_CLOCK
 #include "muse_clock.h"

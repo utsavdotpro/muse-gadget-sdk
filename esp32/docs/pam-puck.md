@@ -278,7 +278,16 @@ a tap dismisses it to the screen under it. During a call, recording, PIN lock,
 sleep, Settings, pairing or the update confirm the latest card waits up to 60 s
 (a newer one replaces it). It never writes a Latest Reply entry. Sound uses the
 app-tone mechanism, built only with `CONFIG_CAPABILITIES_REGISTRY`, so the puck
-build is silent for now.
+build is silent for now. After the voice-tone change (PR #43) lands, the tone
+path in `muse_voice.c` needs a hidden symbol (for example `MUSE_APP_TONE`,
+selected by `MUSE_PAM_DONE_CARD`) added to its `CONFIG_CAPABILITIES_REGISTRY`
+guards, and the `play()` guard in `muse_done_card.c` must follow.
+
+Main text uses a subset Montserrat (2 bpp; space, `' + , - . : 0-9 A-Z a-z`)
+at 56, 44 or 36 px, picked by the widest that fits one line. Text outside the
+subset, or too wide for 36 px, falls back to the built-in 28/20/16/14 px.
+The subline uses the built-in 28/20/16/14 px. Regenerate the subset fonts with
+`tools/muse/gen_done_card_fonts.sh`.
 
 ## Personal animation
 

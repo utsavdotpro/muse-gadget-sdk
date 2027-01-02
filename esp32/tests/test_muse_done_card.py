@@ -123,6 +123,16 @@ int main(void) {
     }
     assert(MUSE_DONE_STYLE[MUSE_DONE_MONEY_OUT].note[0].hz < 200 && MUSE_DONE_STYLE[MUSE_DONE_FAILED].note[0].hz < 200);
     for (int t = 0; t < MUSE_DONE_TYPES; t++) assert(muse_done_note_due(t, 0, 1000, true) == -1);
+    /* the headline subset font: A-Z a-z 0-9 space + - . , : ' only */
+    assert(muse_done_text_in_subset("-INR 500") && muse_done_text_in_subset("+INR 1,000"));
+    assert(muse_done_text_in_subset("Sameer") && muse_done_text_in_subset("09:00") && muse_done_text_in_subset("It's 5.5"));
+    assert(muse_done_text_in_subset(""));
+    const char *outside = "!\"#$%&()*/;<=>?@[\\]^_`{|}~\x7f";
+    for (const char *p = outside; *p; p++) {
+        char one[2] = { *p, 0 };
+        assert(!muse_done_text_in_subset(one));
+    }
+    assert(!muse_done_text_in_subset("a|b") && !muse_done_text_in_subset("INR 5$"));
     puts("ok");
     return 0;
 }
@@ -153,6 +163,39 @@ class DoneCardTest(unittest.TestCase):
         self.assertIn("muse_done_card_receive", handler)
         for banned in ("reply", "muse_chat", "review"):
             self.assertNotIn(banned, handler)
+
+    def test_include_not_nested_in_work_status_guard(self):
+        """The done-card include and uses need only CONFIG_MUSE_PAM_DONE_CARD: done-card on with work-status off builds."""
+        for rel in ("main/app.c", "components/muse/muse_ui.c", "components/muse/muse_app.c"):
+            stack = []
+            found = 0
+            for line in (ROOT / rel).read_text().splitlines():
+                t = line.strip()
+                if t.startswith(("#if", "#ifdef", "#ifndef")):
+                    stack.append(t)
+                elif t.startswith("#endif"):
+                    stack.pop()
+                elif t.startswith("#else") or t.startswith("#elif"):
+                    stack[-1] = t
+                if "muse_done_card_" in t and not t.startswith(("//", "*", "/*")):
+                    found += 1
+                    for cond in stack:
+                        self.assertNotIn("WORK_STATUS", cond, f"{rel}: {t}")
+                    self.assertTrue(any("CONFIG_MUSE_PAM_DONE_CARD" in c for c in stack), f"{rel}: {t}")
+            self.assertGreaterEqual(found, 1, rel)
+
+    def test_headline_font_ladder(self):
+        src = (MUSE / "muse_done_card.c").read_text()
+        cmake = (MUSE / "CMakeLists.txt").read_text()
+        self.assertIn("LV_LABEL_LONG_MODE_DOTS", src)
+        self.assertNotRegex(src, r"LV_LABEL_LONG_MODE_DOT\b")
+        for px in (56, 44, 36):
+            self.assertIn(f"&muse_font_done_{px}", src)
+            self.assertIn(f"fonts/muse_font_done_{px}.c", cmake)
+            font = (MUSE / f"fonts/muse_font_done_{px}.c").read_text()
+            self.assertIn(f"const lv_font_t muse_font_done_{px}", font)
+            self.assertIn(".bpp = 2", font)
+        self.assertIn("muse_done_text_in_subset", src)
 
     def test_registered_only_when_enabled(self):
         text = (ROOT / "main/noise_control.cpp").read_text()

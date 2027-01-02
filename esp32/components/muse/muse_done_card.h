@@ -108,6 +108,18 @@ static inline bool muse_done_text_copy(char *dst, size_t cap, const char *s, boo
     return true;
 }
 
+/* True when every character is in the headline subset font (A-Z a-z 0-9, space, + - . , : and the
+ * apostrophe): muse_font_done_{56,44,36}, tools/muse/gen_done_card_fonts.sh. */
+static inline bool muse_done_text_in_subset(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        bool ok = (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+                  *p == ' ' || *p == '\'' || *p == '+' || *p == ',' || *p == '-' || *p == '.' || *p == ':';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 /* subline may be NULL (empty). Nothing is written to out unless MUSE_DONE_OK. */
 static inline muse_done_err_t muse_done_card_parse(const char *type, const char *main_text,
                                                    const char *subline, muse_done_card_t *out)
