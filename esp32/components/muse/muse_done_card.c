@@ -12,7 +12,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "muse_settings.h"
-#if CONFIG_CAPABILITIES_REGISTRY
+#if CONFIG_MUSE_APP_TONE
 #include "muse_voice.h"
 #endif
 
@@ -84,6 +84,9 @@ muse_done_err_t muse_done_card_receive(const char *type, const char *main_text, 
 
 void muse_done_card_forget(void)
 {
+#if CONFIG_MUSE_APP_TONE
+    muse_voice_stop_tone();
+#endif
     portENTER_CRITICAL(&s_lock);
     muse_done_forget(&s_ctl);
     portEXIT_CRITICAL(&s_lock);
@@ -94,6 +97,9 @@ static void fade_cb(void *obj, int32_t v) { lv_obj_set_style_opa(obj, (lv_opa_t)
 static void on_tap(lv_event_t *e)
 {
     (void)e;
+#if CONFIG_MUSE_APP_TONE
+    muse_voice_stop_tone();
+#endif
     portENTER_CRITICAL(&s_lock);
     muse_done_dismiss(&s_ctl);
     portEXIT_CRITICAL(&s_lock);
@@ -237,12 +243,12 @@ static void draw(const muse_done_card_t *c)
 
 static void play(int idx)
 {
-#if CONFIG_CAPABILITIES_REGISTRY
+#if CONFIG_MUSE_APP_TONE
     /* The app-tone mechanism (muse_voice_request_tone): mute, volume and calls are its own. */
     const muse_done_note_t *n = &MUSE_DONE_STYLE[s_type].note[idx];
     muse_voice_request_tone(n->hz, n->ms, 100);
 #else
-    (void)idx;   /* that mechanism is built only with WASM apps; without it the card is silent */
+    (void)idx;
 #endif
 }
 
@@ -269,6 +275,9 @@ void muse_done_card_tick(const muse_done_guards_t *guards)
         lv_anim_set_duration(&a, FADE_MS);
         lv_anim_start(&a);
     } else if (act == MUSE_DONE_HIDE) {
+#if CONFIG_MUSE_APP_TONE
+        muse_voice_stop_tone();
+#endif
         lv_anim_delete(s_root, fade_cb);
         lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
         s_notes_played = 2;
@@ -280,6 +289,9 @@ void muse_done_card_tick(const muse_done_guards_t *guards)
             play(due);
             s_notes_played++;
         } else if (quiet || !MUSE_DONE_STYLE[s_type].note[s_notes_played].ms) {
+#if CONFIG_MUSE_APP_TONE
+            if (quiet) muse_voice_stop_tone();
+#endif
             s_notes_played = 2;
         }
     }

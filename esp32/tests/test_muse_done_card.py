@@ -202,6 +202,33 @@ class DoneCardTest(unittest.TestCase):
         i = text.index('"pam.done_card"')
         self.assertIn("#if CONFIG_MUSE_PAM_DONE_CARD", text[i - 900:i])
 
+    def test_status_pull_and_update_do_not_create_card_or_visible_reply(self):
+        status = (MUSE / "muse_work_status.c").read_text()
+        model = status[status.index("#define WORK_MAX"):status.index("static lv_obj_t *label")]
+        self.assertIn("muse_chat_silent_status_turn(WORK_PULL_MESSAGE)", model)
+        self.assertNotIn("muse_done_card_", model)
+        app = (ROOT / "main/app.c").read_text()
+        start = app.index('if (strcmp(command, "pam.work_status")')
+        handler = app[start:app.index("#endif", start)]
+        self.assertIn("muse_work_status_receive", handler)
+        self.assertNotIn("muse_done_card_", handler)
+        self.assertIn("return result;", handler)
+        session = (MUSE / "muse_chat_session.cpp").read_text()
+        self.assertIn("return t.text && !t.silent_status;", session)
+
+    def test_done_card_enables_tone_without_capability_registry(self):
+        config = (MUSE / "Kconfig").read_text()
+        start = config.index("config MUSE_PAM_DONE_CARD")
+        self.assertIn("select MUSE_APP_TONE", config[start:config.index("config MUSE_APP_TONE", start)])
+        voice = (MUSE / "muse_voice.c").read_text()
+        for marker in ("static void play_tone(void)", "bool muse_voice_request_tone("):
+            pos = voice.index(marker)
+            self.assertIn("CONFIG_MUSE_APP_TONE", voice[voice.rfind("#if CONFIG_CAPABILITIES_REGISTRY", 0, pos):pos])
+        card = (MUSE / "muse_done_card.c").read_text()
+        self.assertIn("muse_voice_request_tone(n->hz, n->ms, 100)", card)
+        hide = card[card.index("} else if (act == MUSE_DONE_HIDE)"):]
+        self.assertIn("muse_voice_stop_tone()", hide)
+
 
 if __name__ == "__main__":
     unittest.main()
