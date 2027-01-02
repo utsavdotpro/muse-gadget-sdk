@@ -233,14 +233,14 @@ class InstantActionsTest(unittest.TestCase):
             self.assertNotIn("send_cancel", text)
         self.assertNotIn("muse_chat_turn_cancel", "".join(gated_blocks(chat)))
         # This turn only: a running, released note; the placeholder is skipped; the attachment cut off.
-        self.assertIn("s_turn.phase == P_IDLE || s_turn.text || !s_marks[M_RELEASE] || s_marks[M_HEARD]", note)
+        self.assertIn("s_turn.phase == P_IDLE || s_turn.text || !s_marks[M_RELEASE] || s_marks[M_HEARD] || !is_user_id(id)", note)
         self.assertIn('"[Voice note]"', note)
         self.assertIn('"\\n[file:"', note)
         # It sits in the message.user branch, after the existing bookkeeping and before its return.
         user = chat[chat.index('!strcmp(event, "message.user")'):]
         user = user[:user.index("return;\n    }") + 1]
         self.assertIn("strlcpy(s_turn.user_row", user)
-        self.assertLess(user.index("strlcpy(s_turn.user_row"), user.index("note_transcript(payload);"))
+        self.assertLess(user.index("strlcpy(s_turn.user_row"), user.index("note_transcript(payload, id);"))
         # The marks reach the timing log.
         self.assertIn('"heard", "local"', re.sub(r"\s+", " ", chat))
         self.assertRegex(chat, r"M_AUDIO, M_HEARD, M_LOCAL, M_COUNT")

@@ -3586,11 +3586,11 @@ static bool instant_answer(const char *text, char *line, size_t cap)
 /* The transcript row of this turn's voice note: "<transcript>\n[file:...]", or "[Voice note]" before the server has
  * transcribed it. M_HEARD marks when it reached the puck, always and log only (timing, ms after release), so the
  * lead over Muse's reply text can be measured. With instant voice actions built in, a local answer is also shown as
- * the caption (M_LOCAL). Show only: the note is already with Muse, which answers as ever, and the turn is never
- * cancelled. */
-static void note_transcript(cJSON *payload)
+ * the caption (M_LOCAL). Only this turn's own row (named by the ack) counts, never another message's. Show only: the
+ * note is already with Muse, which answers as ever, and the turn is never cancelled. */
+static void note_transcript(cJSON *payload, const char *id)
 {
-    if (s_turn.phase == P_IDLE || s_turn.text || !s_marks[M_RELEASE] || s_marks[M_HEARD]) {
+    if (s_turn.phase == P_IDLE || s_turn.text || !s_marks[M_RELEASE] || s_marks[M_HEARD] || !is_user_id(id)) {
         return;
     }
     cJSON *display = cJSON_GetObjectItem(payload, "display_text");
@@ -3636,7 +3636,7 @@ static void on_event(cJSON *line)
         if (s_turn.phase != P_IDLE) {   /* one while the note is still recorded counts too */
             strlcpy(s_turn.user_row, id ? id : "", sizeof(s_turn.user_row));
         }
-        note_transcript(payload);
+        note_transcript(payload, id);
         return;
     }
     cJSON *seq = cJSON_GetObjectItem(line, "seq");
