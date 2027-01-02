@@ -27,6 +27,22 @@ Noise session to a VM, with an optional home-network tunnel. `main/main.c` is th
 point and `main/app.c` holds most of the logic. `components/muse` adds an
 avatar/voice/settings UI on boards with a display.
 
+## Fork only — never upstream
+
+This repository is Utsav's fork (`utsavdotpro/muse-gadget-sdk`) of
+`meta/muse-gadget-sdk`. **Never create a PR, commit, issue, or comment on the
+upstream `meta/muse-gadget-sdk` repository — all work goes to Utsav's own
+repository only.** In a fork, `gh pr create` defaults the base to the upstream
+parent, so always create PRs explicitly against the fork:
+
+```sh
+gh pr create --repo utsavdotpro/muse-gadget-sdk --base main
+```
+
+After creating a PR, verify the returned PR URL's owner is `utsavdotpro`
+before reporting it. If a PR ever lands upstream by mistake, close it
+immediately as accidental and recreate it on the fork.
+
 ## Prerequisites
 
 - **ESP-IDF v6.0.3**, installed and activated (`. $IDF_PATH/export.sh`) so
