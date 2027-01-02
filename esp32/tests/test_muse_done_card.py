@@ -3,10 +3,16 @@
 
 """Compile the pure done-card logic (muse_done_card.h) and check its seams."""
 
+import os
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_sanitizers import sanitizer_flags
 
 ROOT = Path(__file__).resolve().parents[1]
 MUSE = ROOT / "components/muse"
@@ -145,7 +151,8 @@ class DoneCardTest(unittest.TestCase):
             src = Path(name) / "h.c"
             src.write_text(HARNESS)
             exe = Path(name) / "h"
-            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-fsanitize=address,undefined",
+            subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Werror",
+                            *sanitizer_flags(),
                             f"-I{MUSE}", str(src), "-o", str(exe)], check=True)
             out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "ok")
